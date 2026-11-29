@@ -321,3 +321,55 @@ class PandasBrowserTests(unittest.TestCase):
                 dataframe_preview(self.files, source.name, record_path=path)
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, "data.csv", record_path=".entry")
+
+    def test_column_statistics(self):
+        import json
+        self.source.write_text("Name,Amount\nA,1.20\nB,2.40\nA,3.60\nA,\n", encoding="utf-8")
+        for stat, expected in (("sum", "7.20"), ("mean", "2.4"), ("count", "3"),
+                               ("min", "1.20"), ("max", "3.60"), ("median", "2.40"),
+                               ("std", "1.2")):
+            with self.subTest(stat=stat):
+                records = json.loads(dataframe_preview(self.files, self.source.name,
+                                     total1="Amount", stat=stat, export="json"))
+                self.assertEqual(records[-1]["Amount"], expected)
+        records = json.loads(dataframe_preview(self.files, self.source.name,
+                             total1="Name", stat="count", export="json"))
+        self.assertEqual(records[-1]["Name"], "4")
+        result = dataframe_preview(self.files, self.source.name,
+                                   total1="Amount", stat="mean", contains="A", column="Name")
+        self.assertIn("<th>Mean</th>", result)
+        self.assertIn("<strong>2.4</strong>", result)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, self.source.name, stat="invalid")
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, self.source.name, total1="Name", stat="mean")
+
+    def test_grouped_receipt_statistics(self):
+        import json
+        source = self.root / "receipts.json"
+        rows = [{"date": "2025-12-01", "merchant": "A", "amount": "1.20"},
+                {"date": "2026-01-05", "merchant": "B", "amount": "2.40"},
+                {"date": "2026-01-09", "merchant": "A", "amount": "3.60"},
+                {"date": "2026-02-01", "merchant": "A", "amount": "1.20"}]
+        source.write_text(json.dumps({"receipts": rows}), encoding="utf-8")
+        original = source.read_bytes()
+        opts = dict(record_path=".receipts", total1="amount")
+        result = dataframe_preview(self.files, source.name, group="date", period="month", **opts)
+        self.assertIn("3 groups across 4 matching records", result)
+        self.assertIn("Export grouped summary (all groups)", result)
+        self.assertIn("<strong>8.40</strong>", result)
+        grouped = json.loads(dataframe_preview(self.files, source.name, group="date",
+                            period="month", export="json", **opts))
+        self.assertEqual(grouped, [{"date": "2025-12", "Records": 1, "amount": "1.20"},
+                                   {"date": "2026-01", "Records": 2, "amount": "6.00"},
+                                   {"date": "2026-02", "Records": 1, "amount": "1.20"}])
+        grouped = json.loads(dataframe_preview(self.files, source.name, group="date",
+                            period="year", export="json", contains="A", column="merchant", **opts))
+        self.assertEqual(grouped, [{"date": "2025", "Records": 1, "amount": "1.20"},
+                                   {"date": "2026", "Records": 2, "amount": "4.80"}])
+        grouped = json.loads(dataframe_preview(self.files, source.name, group="merchant",
+                            stat="mean", export="json", **opts))
+        self.assertEqual(grouped[0], {"merchant": "A", "Records": 3, "amount": "2"})
+        self.assertEqual(source.read_bytes(), original)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, group="merchant", period="month", **opts)
