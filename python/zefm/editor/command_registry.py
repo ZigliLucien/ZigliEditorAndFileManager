@@ -19,6 +19,40 @@ MENUS = {
  ["Shell","Compile","Trace","Run Script","Preview Document","Export Document PDF"],
  ["Ctrl+Shift+Z","F4","Ctrl+O","Ctrl+Shift+E","Ctrl+Shift+P",None])]
 }
+
+# Presentation grouping is independent of the legacy shortcut configuration.
+_DOCUMENT_GROUPS = {
+    "Compile": "LaTeX",
+    "LaTeX Document Outline": "LaTeX",
+    "Trace": "Python",
+    "Debug Python": "Python",
+    "Run Script": "Python",
+    "Go to Record": "JSON",
+    "Next Record": "JSON",
+    "Previous Record": "JSON",
+    "Preview Document": "Markdown",
+    "Preview Markdown": "Markdown",
+    "Export Document PDF": "Markdown",
+    "Export Markdown PDF": "Markdown",
+    "Markup Document Outline": "Markdown",
+    "Markdown Document Outline": "Markdown",
+    "Next Markup Heading": "Markdown",
+    "Previous Markup Heading": "Markdown",
+    "Next Markdown Heading": "Markdown",
+    "Previous Markdown Heading": "Markdown",
+}
+
+
+def grouped_editor_menus(menus):
+    """Move document tools without changing command identities or accelerators."""
+    groups = {name: [] for name in menus}
+    for name in ("Python", "JSON", "Markdown", "LaTeX"):
+        groups.setdefault(name, [])
+    for original, commands in menus.items():
+        for command in commands:
+            groups[_DOCUMENT_GROUPS.get(command.label, original)].append(command)
+    return groups
+
 class Registry:
     def __init__(self):
         self.commands = {c.label:c for menu in MENUS.values() for c in menu}
