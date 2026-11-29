@@ -751,7 +751,8 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     total3=args.get("total3", ""), transpose=args.get("transpose") == "1",
                                     hidden=args.get("hidden", ""), row_number=int(raw_row or "0"),
                                     record_path=args.get("record_path", ""), stat=args.get("stat", "sum"),
-                                    group=args.get("group", ""), period=args.get("period", "value"))
+                                    group=args.get("group", ""), period=args.get("period", "value"),
+                                    show_calculation_errors=True)
                             except BrowserError as exc:
                                 if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
