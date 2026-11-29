@@ -3139,8 +3139,9 @@ class Window:
         ttk.Button(buttons,text="Close",command=dialog.destroy).pack(side="left",padx=4)
 
     def _make_menus(self):
+        from ..command_registry import grouped_editor_menus
         bar=tk.Menu(self.root)
-        for group,items in self.menus.items():
+        for group,items in grouped_editor_menus(self.menus).items():
             menu=tk.Menu(bar,tearoff=False)
             if group=="File":
                 menu.add_command(label="New Buffer",command=self.new_buffer,accelerator="Ctrl+N")
@@ -3165,6 +3166,8 @@ class Window:
                 visible_label = ("Go to Matching Delimiter"
                                  if item.label == "Go to Matching LaTeX Delimiter"
                                  else item.label)
+                if item.label == "Compile":
+                    visible_label = "Compile LaTeX"
                 menu.add_command(label=visible_label,accelerator=shown or "",
                                  command=lambda name=item.label:self.action(name))
                 if shortcut and install_editor_shortcut(item.label,sys.platform):
@@ -3178,7 +3181,7 @@ class Window:
                     if sys.platform=="darwin" and shortcut.startswith("Ctrl+"):
                         mac="<"+"-".join(["Command"]+modifiers[1:]+[key])+">"
                         self.root.bind_all(mac,lambda event,name=item.label:self._key(event,name))
-            if group == "Run":
+            if group == "LaTeX":
                 menu.add_separator()
                 menu.add_command(label="Set LaTeX Master...",
                                  command=self.set_latex_master)
@@ -3201,6 +3204,14 @@ class Window:
                 menu.add_command(label="Okular Inverse Search Setup...",
                                  command=self.show_okular_inverse_command)
                 menu.add_separator()
+                menu.add_command(label="Next LaTeX Delimiter Issue",
+                                 command=self.next_latex_issue)
+                menu.add_command(label="Previous LaTeX Delimiter Issue",
+                                 command=self.previous_latex_issue)
+                menu.add_command(label="List LaTeX Delimiter Issues...",
+                                 command=self.list_latex_issues)
+            if group == "Run":
+                menu.add_separator()
                 menu.add_command(label="Run One-Off Command (Capture Output)...",
                                  command=self.run_shell_once)
                 menu.add_command(label="Configure Run Command...",
@@ -3209,55 +3220,31 @@ class Window:
                                  command=self.run_configured_command)
                 menu.add_command(label="Clear Run Command",
                                  command=self.clear_run_command)
+            if group == "Edit":
+                menu.add_separator()
+                menu.add_command(label="Select Buffer Mode...",command=self.select_buffer_mode)
+            if group == "Python":
+                menu.add_separator()
+                menu.add_command(label="Python Outline...",command=self.show_python_outline)
+            if group == "JSON":
+                menu.add_separator()
+                menu.add_command(label="JSON Record Outline...",command=self.show_json_record_outline)
+                menu.add_command(label="Validate JSON",command=self.validate_buffer)
+                menu.add_command(label="Format JSON",command=self.format_json_buffer)
+                menu.add_separator()
+                menu.add_command(label="Show jq Path at Cursor",command=self.show_json_path)
+                menu.add_command(label="Copy jq Path",command=self.copy_json_path)
+                menu.add_command(label="JSON Parent",command=lambda:self.navigate_json('parent'))
+                menu.add_command(label="JSON First Child",command=lambda:self.navigate_json('child'))
+                menu.add_command(label="Jump to JSON Path...",command=self.jump_json_path)
+                menu.add_command(label="JSON Next Sibling",command=lambda:self.navigate_json('next'))
+                menu.add_command(label="JSON Previous Sibling",command=lambda:self.navigate_json('previous'))
+                menu.add_command(label="Get JSON Value at Path...",command=self.json_value_at_path)
+                menu.add_command(label="Run jq on Buffer... (external)",command=self.run_jq)
+            if group == "Markdown":
+                menu.add_separator()
+                self._add_markdown_insert_menu(menu)
             bar.add_cascade(label=group,menu=menu)
-        mode_menu=tk.Menu(bar,tearoff=False)
-        mode_menu.add_command(label="Select Buffer Mode...",command=self.select_buffer_mode)
-        outline_label = "LaTeX Document Outline"
-        outline_shortcut = next(
-            (cmd.shortcut for cmd in self.menus.get("Edit", ())
-             if cmd.label == outline_label), None)
-        outline_shown = (outline_shortcut.replace("Ctrl", "Cmd")
-                         if sys.platform == "darwin" and outline_shortcut
-                         else outline_shortcut)
-        mode_menu.add_command(
-            label="LaTeX Document Outline...", accelerator=outline_shown or "",
-            command=lambda: self.action(outline_label))
-        # Both the Edit and Mode entries use the same registry command.
-        match_label = "Go to Matching LaTeX Delimiter"
-        match_shortcut = next(
-            (cmd.shortcut for cmd in self.menus.get("Edit", ())
-             if cmd.label == match_label), None)
-        shown = (match_shortcut.replace("Ctrl", "Cmd")
-                 if sys.platform == "darwin" and match_shortcut
-                 else match_shortcut)
-        mode_menu.add_command(
-            label="Go to Matching Delimiter", accelerator=shown or "",
-            command=lambda: self.action(match_label))
-        mode_menu.add_command(label="Next LaTeX Delimiter Issue",
-                              command=self.next_latex_issue)
-        mode_menu.add_command(label="Previous LaTeX Delimiter Issue",
-                              command=self.previous_latex_issue)
-        mode_menu.add_command(label="List LaTeX Delimiter Issues...",
-                              command=self.list_latex_issues)
-        mode_menu.add_separator()
-        mode_menu.add_command(label="Validate JSON",command=self.validate_buffer)
-        mode_menu.add_command(label="Show jq Path at Cursor",command=self.show_json_path)
-        mode_menu.add_command(label="Copy jq Path",command=self.copy_json_path)
-        mode_menu.add_command(label="JSON Parent",command=lambda:self.navigate_json('parent'))
-        mode_menu.add_command(label="JSON First Child",command=lambda:self.navigate_json('child'))
-        mode_menu.add_command(label="Jump to JSON Path...",command=self.jump_json_path)
-        mode_menu.add_command(label="JSON Next Sibling",command=lambda:self.navigate_json('next'))
-        mode_menu.add_command(label="JSON Previous Sibling",command=lambda:self.navigate_json('previous'))
-        mode_menu.add_command(label="JSON Next Record",command=lambda:self.action("Next Record"))
-        mode_menu.add_command(label="JSON Previous Record",command=lambda:self.action("Previous Record"))
-        mode_menu.add_command(label="Go to JSON Record...",command=lambda:self.action("Go to Record"))
-        mode_menu.add_command(label="JSON Record Outline...",command=self.show_json_record_outline)
-        mode_menu.add_command(label="Python Outline...", command=self.show_python_outline)
-        self._add_markdown_insert_menu(mode_menu)
-        mode_menu.add_command(label="Get JSON Value at Path...",command=self.json_value_at_path)
-        mode_menu.add_command(label="Format JSON",command=self.format_json_buffer)
-        mode_menu.add_command(label="Run jq on Buffer... (external)",command=self.run_jq)
-        bar.add_cascade(label="Mode",menu=mode_menu)
         unicode_menu=tk.Menu(bar,tearoff=False)
         unicode_menu.add_command(label="Insert Unicode Character (U+...)...",command=self.insert_unicode_codepoint)
         unicode_menu.add_command(label="Describe Character at Cursor",command=self.describe_unicode_at_cursor)
