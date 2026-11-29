@@ -25,7 +25,7 @@ class PandasBrowserTests(unittest.TestCase):
         result = dataframe_preview(self.files, "data.csv", sort="Value", sort_type="number")
         self.assertLess(result.index("<td>002</td>"), result.index("<td>003</td>"))
         self.assertLess(result.index("<td>003</td>"), result.index("<td>001</td>"))
-        self.assertIn("<tr><th>2</th>", result)
+        self.assertIn(">2</a></th>", result)
 
     def test_column_filter(self):
         result = dataframe_preview(self.files, "data.csv", contains="Alpha", column="Name")
@@ -447,3 +447,40 @@ class PandasBrowserTests(unittest.TestCase):
             data = json.loads(dataframe_preview(self.files, source.name, group="code",
                                                drill=drill, export="json"))
             self.assertEqual(data, expected)
+
+    def test_individual_record_view_and_export(self):
+        import json
+        import re
+        from html import unescape
+        from urllib.parse import urlsplit, parse_qs
+        source = self.root / "publications.json"
+        records = [{"title": "First", "Published": "2024-01-01", "abstract": "Long text " * 2000,
+                    "links": [{"url": "https://example.org/paper"}]},
+                   {"title": "Second", "Published": "2025-01-01", "abstract": "Other"},
+                   {"title": "Third", "Published": "2024-05-01", "abstract": "<script>alert(1)</script>"}]
+        source.write_text(json.dumps({"entry": records}), encoding="utf-8")
+        from zefm.server.pandas_table import _group_token
+        opts = dict(record_path=".entry", group="Published", period="year",
+                    drill=_group_token("Published", "year", "2024"),
+                    hidden='["abstract"]')
+        result = dataframe_preview(self.files, source.name, **opts)
+        href = re.search(r'<a href="([^"]+)">1</a></th>', result).group(1)
+        params = parse_qs(urlsplit(unescape(href)).query)
+        self.assertEqual(params["detail"], ["1"])
+        result = dataframe_preview(self.files, source.name, detail=1, **opts)
+        self.assertIn("Record 1 of 2 matching records", result)
+        self.assertIn("Long text " * 2000, result)
+        self.assertIn('href="https://example.org/paper"', result)
+        self.assertIn("Next record", result)
+        self.assertNotIn("Previous record", result)
+        href = re.search(r'<a href="([^"]+)">Next record</a>', result).group(1)
+        self.assertEqual(parse_qs(urlsplit(unescape(href)).query)["detail"], ["3"])
+        result = dataframe_preview(self.files, source.name, detail=3, **opts)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", result)
+        self.assertNotIn("<script>", result)
+        self.assertIn("Previous record", result)
+        self.assertNotIn("Next record", result)
+        record = json.loads(dataframe_preview(self.files, source.name, detail=1, export="json", **opts))
+        self.assertEqual(record, records[0])
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, detail=2, **opts)
