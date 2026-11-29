@@ -45,7 +45,7 @@ from .postscript_preview import postscript_pdf
 from .image_preview import image_preview
 from .text_preview import preview_text
 from .delimited_preview import csv_preview
-from .pandas_table import dataframe_preview, DATAFRAME_EXTENSIONS, JSON_EXTENSIONS
+from .pandas_table import dataframe_preview, DATAFRAME_EXTENSIONS, JSON_EXTENSIONS, json_record_path_form
 from .content_search import search_text
 from .structured_preview import transformed_document
 from .document_build import markdown_html, checked_source, build_pdf
@@ -715,7 +715,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -739,16 +739,25 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     and raw_size in ("25", "50", "100", "250")):
                                 raise BrowserError("Invalid DataFrame paging parameters")
                             export = args.get("export", "")
-                            content = dataframe_preview(
-                                files, rel, sort=args.get("sort", ""),
-                                descending=args.get("desc") == "1",
-                                contains=args.get("filter", ""),
-                                column=args.get("column", ""),
-                                sort_type=args.get("sort_type", "text"),
-                                page=int(raw_page), page_size=int(raw_size), export=export,
-                                total1=args.get("total1", ""), total2=args.get("total2", ""),
-                                total3=args.get("total3", ""), transpose=args.get("transpose") == "1",
-                                hidden=args.get("hidden", ""), row_number=int(raw_row or "0"))
+                            try:
+                                content = dataframe_preview(
+                                    files, rel, sort=args.get("sort", ""),
+                                    descending=args.get("desc") == "1",
+                                    contains=args.get("filter", ""),
+                                    column=args.get("column", ""),
+                                    sort_type=args.get("sort_type", "text"),
+                                    page=int(raw_page), page_size=int(raw_size), export=export,
+                                    total1=args.get("total1", ""), total2=args.get("total2", ""),
+                                    total3=args.get("total3", ""), transpose=args.get("transpose") == "1",
+                                    hidden=args.get("hidden", ""), row_number=int(raw_row or "0"),
+                                    record_path=args.get("record_path", ""))
+                            except BrowserError as exc:
+                                if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
+                                    raise
+                                content = ('<h2>DataFrame view</h2><p>' + escape(str(exc)) + '</p>'
+                                           + json_record_path_form(rel, args.get("record_path", "")))
+                                self._send(exc.status, page(rel, content))
+                                return
                             if export:
                                 from urllib.parse import quote
                                 ext, mime = {
@@ -764,7 +773,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
