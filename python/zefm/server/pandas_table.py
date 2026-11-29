@@ -462,9 +462,11 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill=""):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
+    if detail < 0 or (detail and export not in ("", "json")):
+        raise BrowserError("Invalid record detail options")
     if stat not in STATISTICS or period not in ("value", "month", "year"):
         raise BrowserError("Unknown statistical operation or grouping period")
     if group and export == "bib":
@@ -582,6 +584,16 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             raise
         calculation_error = str(exc)
         totals = {}
+    if detail:
+        if detail - 1 not in frame.index:
+            raise BrowserError("Record is not in the current filtered view", 404)
+        if calculation_error and drill:
+            raise BrowserError("Correct the grouping before opening a record")
+        position = int(frame.index.get_loc(detail - 1))
+        page = position // page_size + 1
+        if export == "json":
+            record = dict(zip(columns, frame.iloc[position].tolist()))
+            return json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     if export and group and not drill:
         frame = grouped_frame
         shown = list(frame.columns)
@@ -664,17 +676,55 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                        (' selected' if value == selected else '') + '>' +
                        e(label) + '</option>' for value, label in items)
 
+    if detail:
+        # Always show every source field, including fields hidden in the table.
+        record = dict(zip(columns, frame.iloc[position].tolist()))
+        def detail_nav():
+            links = [link("Back to DataFrame", row=detail),
+                     link("Export this record as JSON", detail=detail, export="json")]
+            if position:
+                links.insert(1, link("Previous record", detail=int(frame.index[position - 1]) + 1))
+            if position + 1 < count:
+                links.insert(-1, link("Next record", detail=int(frame.index[position + 1]) + 1))
+            return '<p>' + ' · '.join(links) + '</p>'
+        fields = []
+        remaining = 512_000
+        for c, value in record.items():
+            nested = isinstance(value, (dict, list))
+            raw = json.dumps(value, ensure_ascii=False, indent=2) if nested else _display(value)
+            limit = min(remaining, 256_000)
+            if len(raw) > limit:
+                cell = escape(raw[:limit]) + ' <em>[preview shortened; export this record for full value]</em>'
+            elif value is None:
+                cell = '<em>null</em>'
+            elif nested:
+                cell = _linked_text(raw)
+            elif is_bib:
+                cell = _bibliography_cell(c, value, record)
+            else:
+                cell = _linked_cell(value)
+            remaining -= min(len(raw), limit)
+            fields.append('<tr><th style="vertical-align:top;text-align:left;width:20%">' + e(c) +
+                          '</th><td style="white-space:pre-wrap;overflow-wrap:anywhere">' + cell + '</td></tr>')
+        return ('<h2>' + e(path.name) + ' — Record ' + e(detail) + '</h2>'
+                '<p>Record ' + e(position + 1) + ' of ' + e(count) +
+                ' matching records · Source row ' + e(detail) + ' · Read-only</p>' +
+                ('<p>JSON record path: ' + e(record_path) + '</p>' if record_path else '') +
+                ('<p>Selected group: ' + e(group) + ' = ' + e(drill_label) + '</p>' if drill_found else '') +
+                detail_nav() + '<table border="1" cellspacing="0" cellpadding="6" style="width:100%;table-layout:fixed">'
+                '<tr><th>Field</th><th>Value</th></tr>' + ''.join(fields) + '</table>' + detail_nav())
+
     headings = []
     for c in shown:
         arrow = (' ↓' if descending else ' ↑') if c == sort else ''
         headings.append('<th>' + link(c + arrow, sort=c, desc=int(not descending) if c == sort else 0, page=1) + '</th>')
-    rows = ['<tr><th>Row</th>' + ''.join(headings) + '</tr>']
+    rows = ['<tr><th>Row (open)</th>' + ''.join(headings) + '</tr>']
     for values in visible.itertuples(index=True, name=None):
         record = dict(zip(columns, values[1:]))
         number = values[0] + 1
         tag = ('<tr id="selected-row" style="outline:2px solid #b8860b;outline-offset:-2px">' 
                if found_row and number == row_number else '<tr>')
-        rows.append(tag + '<th>' + e(number) + '</th>' +
+        rows.append(tag + '<th>' + link(str(number), detail=int(number)) + '</th>' +
                     ''.join('<td>' + _preview_cell(c, record[c], record if is_bib else None) + '</td>' for c in shown) + '</tr>')
     if totals:
         rows.append('<tr><th>' + e(summary_label) + '</th>' + ''.join('<td><strong>' + e(totals.get(c, "")) + '</strong></td>' for c in shown) + '</tr>')
@@ -757,7 +807,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     nav += '</div>'
     if found_row:
         nav += ('<p>Located row ' + e(row_number) + ' on page ' + e(page) +
-                ' · <a href="#selected-row">Jump to highlighted row</a></p>')
+                ' · <a href="#selected-row">Jump to highlighted row</a> · ' +
+                link("Open record", detail=row_number) + '</p>')
     elif jump_message:
         nav += '<p>' + e(jump_message) + '</p>'
     summary = str(count) + ' matching rows of ' + str(source_count)
