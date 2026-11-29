@@ -715,7 +715,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -752,7 +752,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     hidden=args.get("hidden", ""), row_number=int(raw_row or "0"),
                                     record_path=args.get("record_path", ""), stat=args.get("stat", "sum"),
                                     group=args.get("group", ""), period=args.get("period", "value"),
-                                    show_calculation_errors=True)
+                                    show_calculation_errors=True, drill=args.get("drill", ""))
                             except BrowserError as exc:
                                 if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
@@ -775,7 +775,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
