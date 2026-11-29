@@ -373,3 +373,29 @@ class PandasBrowserTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original)
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, group="merchant", period="month", **opts)
+
+    def test_publication_year_grouping_and_inline_error(self):
+        import json
+        source = self.root / "publications.json"
+        rows = [{"Published": "2024-01-02T08:30:00Z"},
+                {"Published": {"#text": "2024-02-03"}},
+                {"Published": 2025},
+                {"Published": "2025-07"},
+                {"Published": None}]
+        source.write_text(json.dumps({"entry": rows}), encoding="utf-8")
+        opts = dict(record_path=".entry", group="Published", period="year", stat="count")
+        result = json.loads(dataframe_preview(self.files, source.name, export="json", **opts))
+        self.assertEqual(result, [{"Published": "2024", "Records": 2},
+                                  {"Published": "2025", "Records": 2},
+                                  {"Published": None, "Records": 1}])
+        rows.append({"Published": "not a date"})
+        source.write_text(json.dumps({"entry": rows}), encoding="utf-8")
+        result = dataframe_preview(self.files, source.name, show_calculation_errors=True, **opts)
+        self.assertIn("Cannot group Published by year", result)
+        self.assertIn("source row 6", result)
+        self.assertIn("6 matching rows of 6", result)
+        self.assertIn('value=".entry"', result)
+        self.assertIn('value="Published" selected', result)
+        self.assertIn("Correct the calculation settings before exporting", result)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, export="json", **opts)
