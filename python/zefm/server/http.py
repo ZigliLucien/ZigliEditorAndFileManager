@@ -715,7 +715,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -730,6 +730,9 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                 raise BrowserError("Invalid descending sort flag")
                             if args.get("transpose", "0") not in ("0", "1"):
                                 raise BrowserError("Invalid transpose flag")
+                            raw_detail = args.get("detail", "")
+                            if raw_detail and not (raw_detail.isascii() and raw_detail.isdigit() and len(raw_detail) <= 6 and int(raw_detail) >= 1):
+                                raise BrowserError("Invalid record detail number")
                             raw_row = args.get("row", "")
                             if raw_row and not (raw_row.isascii() and raw_row.isdigit() and len(raw_row) <= 6 and int(raw_row) >= 1):
                                 raise BrowserError("Invalid DataFrame row number")
@@ -752,7 +755,8 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     hidden=args.get("hidden", ""), row_number=int(raw_row or "0"),
                                     record_path=args.get("record_path", ""), stat=args.get("stat", "sum"),
                                     group=args.get("group", ""), period=args.get("period", "value"),
-                                    show_calculation_errors=True, drill=args.get("drill", ""))
+                                    show_calculation_errors=True, drill=args.get("drill", ""),
+                                    detail=int(raw_detail or "0"))
                             except BrowserError as exc:
                                 if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
@@ -770,12 +774,12 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     "html": (".html", "text/html"),
                                     "bib": (".bib", "application/x-bibtex"),
                                 }[export]
-                                filename = files.resolve(rel).stem + "-export" + ext
+                                filename = files.resolve(rel).stem + (f"-record-{raw_detail}" if raw_detail else "-export") + ext
                                 self._send(200, content.encode("utf-8"), mime + "; charset=utf-8",
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
