@@ -164,7 +164,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
 
         def _params(self, body: str) -> dict[str, str]:
             try:
-                args = parse_qs(body, encoding="utf-8", errors="strict", max_num_fields=16,
+                args = parse_qs(body, encoding="utf-8", errors="strict", max_num_fields=24,
                                 strict_parsing=bool(body), keep_blank_values=True)
             except (UnicodeError, ValueError) as exc:
                 raise BrowserError("Invalid request parameters") from exc
@@ -715,7 +715,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -750,7 +750,8 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     total1=args.get("total1", ""), total2=args.get("total2", ""),
                                     total3=args.get("total3", ""), transpose=args.get("transpose") == "1",
                                     hidden=args.get("hidden", ""), row_number=int(raw_row or "0"),
-                                    record_path=args.get("record_path", ""))
+                                    record_path=args.get("record_path", ""), stat=args.get("stat", "sum"),
+                                    group=args.get("group", ""), period=args.get("period", "value"))
                             except BrowserError as exc:
                                 if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
@@ -773,7 +774,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
