@@ -361,22 +361,43 @@ def _column_totals(frame, selected):
     return _column_statistics(frame, selected, "sum")
 
 
+def _calendar_key(value, period):
+    """Accept ISO dates/timestamps, partial ISO dates and XML text wrappers."""
+    from datetime import date
+    if isinstance(value, dict):
+        # XML-to-JSON converters commonly wrap element text with attributes.
+        text_keys = [key for key in ("#text", "$t", "_text", "text", "$") if key in value]
+        if len(text_keys) != 1:
+            raise ValueError("Expected a date value")
+        value = value[text_keys[0]]
+    if isinstance(value, list) and len(value) == 1:
+        return _calendar_key(value[0], period)
+    raw = _display(value).strip()
+    if re.fullmatch(r"\d{4}", raw) and period == "year":
+        return date(int(raw), 1, 1).isoformat()[:4]
+    if re.fullmatch(r"\d{4}-\d{2}", raw):
+        day = date.fromisoformat(raw + "-01")
+    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?", raw):
+        day = date.fromisoformat(raw[:10])
+    else:
+        raise ValueError("Expected an ISO date")
+    return day.isoformat()[:7 if period == "month" else 4]
+
+
 def _group_statistics(frame, pd, group, period, selected, stat):
     """Aggregate matching rows by scalar value or ISO calendar month/year."""
-    from datetime import date
     buckets = {}
     for index, value in frame[group].items():
         if value is None or (isinstance(value, str) and not value.strip()):
             key = None
         elif period != "value":
-            raw = _display(value).strip()
             try:
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?", raw):
-                    raise ValueError()
-                day = date.fromisoformat(raw[:10])
+                key = _calendar_key(value, period)
             except ValueError as exc:
-                raise BrowserError(f"Expected ISO date YYYY-MM-DD in {group} at source row {index + 1}") from exc
-            key = day.isoformat()[:7 if period == "month" else 4]
+                sample = _display(value)[:150]
+                raise BrowserError(f"Cannot group {group} by {period}: source row {index + 1} "
+                                   f"has date value {sample!r}. Expected ISO date"
+                                   + (" or four-digit year." if period == "year" else " or YYYY-MM.")) from exc
         elif isinstance(value, (str, int, float, bool)):
             # Preserve the distinction between e.g. numeric 1 and string "1".
             key = (type(value).__name__, value)
@@ -422,13 +443,11 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value"):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
     if stat not in STATISTICS or period not in ("value", "month", "year"):
         raise BrowserError("Unknown statistical operation or grouping period")
-    if period != "value" and not group:
-        raise BrowserError("Select a date column for calendar grouping")
     if group and export == "bib":
         raise BrowserError("Grouped statistics cannot be exported as BibTeX")
     path = files.resolve(relative)
@@ -501,9 +520,20 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                                       na_position="last")
         else:
             frame = frame.sort_values(by=sort, ascending=not descending, kind="stable", key=lambda values: values.map(_display))
-    totals = _column_statistics(frame, selected, stat)
     summary_label = STATISTICS[stat]
-    grouped_frame = _group_statistics(frame, pd, group, period, selected, stat) if group else None
+    calculation_error = ""
+    totals = {}
+    grouped_frame = None
+    try:
+        if period != "value" and not group:
+            raise BrowserError("Select a column in Group by for calendar grouping")
+        totals = _column_statistics(frame, selected, stat)
+        grouped_frame = _group_statistics(frame, pd, group, period, selected, stat) if group else None
+    except BrowserError as exc:
+        if export or not show_calculation_errors:
+            raise
+        calculation_error = str(exc)
+        totals = {}
     if export and group:
         frame = grouped_frame
         shown = list(frame.columns)
@@ -654,7 +684,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             '<label>Grouping <select name="period">' +
             options([("value", "Exact value"), ("month", "Month (ISO date)"),
                      ("year", "Year (ISO date)")], period) + '</select></label> ' +
-            '<button type="submit">Apply</button> <a href="' + e(reset) + '">Reset</a></form>')
+            '<button type="submit">Apply</button> <a href="' + e(reset) + '">Reset</a>'
+            '<p><small>To count records by year or month, select a date column in Group by, choose the interval, and leave Calculate columns set to None. Records are counted automatically.</small></p></form>')
     nav = '<p>' + (' '.join([link("First", page=1), link("Previous", page=page-1)]) if page > 1 else '') 
     nav += ' Page ' + str(page) + ' of ' + str(pages) + ' '
     nav += (' '.join([link("Next", page=page+1), link("Last", page=pages)]) if page < pages else '') + '</p>'
@@ -703,12 +734,17 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         link(label, export=kind) for kind, label in (
             ("json", "JSON"), ("jsonl", "JSONL"), ("markdown", "Markdown"),
             ("csv", "CSV"), ("html", "HTML")) + ((("bib", "BibTeX"),) if is_bib and not selected and not omitted and not group else ())) + '</p>'
+    if calculation_error:
+        exports = '<p>Correct the calculation settings before exporting.</p>'
     warning = ""
     if unresolved:
         warning = ('<p><strong>Unresolved BibTeX strings:</strong> ' +
                    e(", ".join(unresolved[:20])) +
                    (' (more omitted)' if len(unresolved) > 20 else '') +
                    '. Names retained as literal text in this view and derived exports; source unchanged.</p>')
+    if calculation_error:
+        warning += ('<p role="alert"><strong>Calculation:</strong> ' + e(calculation_error) +
+                    ' — change the options below and click Apply. The selected records are unchanged.</p>')
     return ('<h2>' + e(path.name) + ' — pandas DataFrame</h2>'
             '<p><a href="' + e(directory) + '">Return to source directory</a> · '
             '<a href="' + e(back) + '">Standard source view</a>'
