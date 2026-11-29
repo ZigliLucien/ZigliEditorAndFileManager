@@ -281,3 +281,43 @@ class PandasBrowserTests(unittest.TestCase):
                                    contains="99", column="N", page_size=25)
         self.assertIn("Row 80 is not in the current filtered view.", result)
         self.assertNotIn('id="selected-row"', result)
+
+    def test_nested_record_paths_and_cache_isolation(self):
+        import json
+        from unittest.mock import patch
+        from zefm.server import pandas_table as table
+        source = self.root / "feed.json"
+        data = {"feed": {"entry": [{"title": "Alpha", "amount": 2},
+                                  {"title": "Beta", "amount": 3}],
+                         "other": [{"title": "Gamma", "amount": 9}]}}
+        source.write_text(json.dumps(data), encoding="utf-8")
+        original = source.read_bytes()
+        with patch.object(table, "_read_frame", wraps=table._read_frame) as read:
+            result = dataframe_preview(self.files, source.name, record_path=".feed.entry", total1="amount")
+            self.assertIn("2 matching rows of 2", result)
+            self.assertIn("<strong>5</strong>", result)
+            self.assertIn('name="record_path"', result)
+            self.assertIn('value=".feed.entry"', result)
+            records = json.loads(dataframe_preview(self.files, source.name,
+                                 record_path=".feed.entry", export="json"))
+            self.assertEqual(records, data["feed"]["entry"])
+            self.assertEqual(read.call_count, 1)
+            other = json.loads(dataframe_preview(self.files, source.name,
+                               record_path=".feed.other", export="json"))
+            self.assertEqual(other, data["feed"]["other"])
+            self.assertEqual(read.call_count, 2)
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_record_path_validation(self):
+        import json
+        source = self.root / "nested.json"
+        source.write_text(json.dumps({"groups": [{"paper list": [{"name": "A"}]}]}),
+                          encoding="utf-8")
+        records = json.loads(dataframe_preview(self.files, source.name,
+                     record_path='.groups[0]["paper list"]', export="json"))
+        self.assertEqual(records, [{"name": "A"}])
+        for path in (".missing", ".groups[1]", ".groups | .[]", ".groups[0].missing"):
+            with self.assertRaises(BrowserError):
+                dataframe_preview(self.files, source.name, record_path=path)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, "data.csv", record_path=".entry")
