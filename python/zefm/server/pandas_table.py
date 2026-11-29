@@ -384,26 +384,45 @@ def _calendar_key(value, period):
     return day.isoformat()[:7 if period == "month" else 4]
 
 
-def _group_statistics(frame, pd, group, period, selected, stat):
-    """Aggregate matching rows by scalar value or ISO calendar month/year."""
+def _group_key(value, index, group, period):
+    """Shared exact key for summaries and drill-down."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if period != "value":
+        try:
+            return _calendar_key(value, period)
+        except ValueError as exc:
+            sample = _display(value)[:150]
+            raise BrowserError(f"Cannot group {group} by {period}: source row {index + 1} "
+                               f"has date value {sample!r}. Expected ISO date"
+                               + (" or four-digit year." if period == "year" else " or YYYY-MM.")) from exc
+    if isinstance(value, (str, int, float, bool)):
+        return (type(value).__name__, value)
+    raise BrowserError(f"Grouping requires scalar values in {group} at source row {index + 1}")
+
+
+def _group_token(group, period, key):
+    # Fixed-size key digest avoids huge URLs for long category values.
+    from hashlib import sha256
+    digest = sha256(json.dumps(key, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
+    return json.dumps([group, period, digest], ensure_ascii=True, separators=(",", ":"))
+
+
+def _group_buckets(frame, group, period):
     buckets = {}
     for index, value in frame[group].items():
-        if value is None or (isinstance(value, str) and not value.strip()):
-            key = None
-        elif period != "value":
-            try:
-                key = _calendar_key(value, period)
-            except ValueError as exc:
-                sample = _display(value)[:150]
-                raise BrowserError(f"Cannot group {group} by {period}: source row {index + 1} "
-                                   f"has date value {sample!r}. Expected ISO date"
-                                   + (" or four-digit year." if period == "year" else " or YYYY-MM.")) from exc
-        elif isinstance(value, (str, int, float, bool)):
-            # Preserve the distinction between e.g. numeric 1 and string "1".
-            key = (type(value).__name__, value)
-        else:
-            raise BrowserError(f"Grouping requires scalar values in {group} at source row {index + 1}")
+        key = _group_key(value, index, group, period)
+        # Normalize signed floating-point zero, since both zeros compare equal.
+        if isinstance(key, tuple) and key[0] == "float" and key[1] == 0:
+            key = ("float", 0.0)
         buckets.setdefault(key, []).append(index)
+    return buckets
+
+
+def _group_statistics(frame, pd, group, period, selected, stat, buckets=None):
+    """Aggregate matching rows by scalar value or ISO calendar month/year."""
+    if buckets is None:
+        buckets = _group_buckets(frame, group, period)
     group_label = group
     if group_label in selected:
         group_label += " (group)"
@@ -443,7 +462,7 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill=""):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
     if stat not in STATISTICS or period not in ("value", "month", "year"):
@@ -520,21 +539,50 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                                       na_position="last")
         else:
             frame = frame.sort_values(by=sort, ascending=not descending, kind="stable", key=lambda values: values.map(_display))
+    if drill:
+        try:
+            token = json.loads(drill)
+            if (not isinstance(token, list) or len(token) != 3
+                    or not all(isinstance(v, str) for v in token)
+                    or not re.fullmatch(r"[0-9a-f]{64}", token[2])):
+                raise ValueError()
+        except (ValueError, TypeError) as exc:
+            raise BrowserError("Invalid group selection") from exc
+        # Applying a different grouping starts a new index.
+        if token[:2] != [group, period] or not group:
+            drill = ""
+        else:
+            drill = json.dumps(token, ensure_ascii=True, separators=(",", ":"))
     summary_label = STATISTICS[stat]
     calculation_error = ""
+    group_count = len(frame)
+    drill_label = ""
+    drill_found = False
     totals = {}
     grouped_frame = None
     try:
         if period != "value" and not group:
             raise BrowserError("Select a column in Group by for calendar grouping")
+        if group:
+            buckets = _group_buckets(frame, group, period)
+            grouped_frame = _group_statistics(frame, pd, group, period, selected, stat, buckets)
+            if drill:
+                for key, indices in buckets.items():
+                    if _group_token(group, period, key) == drill:
+                        frame = frame.loc[indices]
+                        value = key[1] if isinstance(key, tuple) else key
+                        drill_label = "(blank)" if value is None else _display(value)
+                        drill_found = True
+                        break
+                if not drill_found:
+                    frame = frame.iloc[0:0]
         totals = _column_statistics(frame, selected, stat)
-        grouped_frame = _group_statistics(frame, pd, group, period, selected, stat) if group else None
     except BrowserError as exc:
         if export or not show_calculation_errors:
             raise
         calculation_error = str(exc)
         totals = {}
-    if export and group:
+    if export and group and not drill:
         frame = grouped_frame
         shown = list(frame.columns)
         totals = {}
@@ -605,6 +653,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     if record_path:
         params["record_path"] = record_path
     params.update(stat=stat, group=group, period=period)
+    if drill:
+        params["drill"] = drill
 
     def link(label, **changes):
         return '<a href="' + e('/view?' + urlencode(dict(params, **changes))) + '">' + e(label) + '</a>'
@@ -635,7 +685,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                                   "record_path": record_path})
     orientation = "" if is_bib else (" · " + link(
         "Normal view" if transpose else "Transpose", transpose=int(not transpose),
-        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value"))
+        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value", drill=""))
     column_links = []
     for c in columns:
         if c in omitted:
@@ -661,11 +711,12 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     path_control = json_record_path_form(relative, record_path) if path.suffix.casefold() == ".json" else ""
     path_hidden = ('<input type="hidden" name="record_path" value="' + e(record_path) + '">'
                    if record_path else "")
+    drill_hidden = ('<input type="hidden" name="drill" value="' + e(drill) + '">' if drill else "")
     form = ('<form method="get" action="/view" accept-charset="utf-8">'
             '<input type="hidden" name="format" value="pandas">'
             '<input type="hidden" name="transpose" value="' + str(int(transpose)) + '">'
             '<input type="hidden" name="path" value="' + e(relative) + '">' 
-            '<input type="hidden" name="hidden" value="' + e(hidden) + '">' + path_hidden +
+            '<input type="hidden" name="hidden" value="' + e(hidden) + '">' + path_hidden + drill_hidden +
             '<label>Filter text <input name="filter" maxlength="200" value="' + e(contains) + '"></label> '
             '<label>Filter column <select name="column">' +
             options([("", "All columns")] + [(c, c) for c in columns], column) + '</select></label> '
@@ -723,13 +774,28 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         group_columns = list(grouped_frame.columns)
         grouped_rows = ['<tr>' + ''.join('<th>' + e(c) + '</th>' for c in group_columns) + '</tr>']
         for values in grouped_frame.head(250).itertuples(index=False, name=None):
-            grouped_rows.append('<tr>' + ''.join('<td>' + e("(blank)" if v is None else _display(v)) + '</td>' for v in values) + '</tr>')
+            value = values[0]
+            key = None if value is None else (_group_key(value, 0, group, period) if period == "value" else value)
+            token = _group_token(group, period, key)
+            name = "(blank)" if value is None else _display(value)
+            cell = '<strong>' + e(name) + ' (selected)</strong>' if token == drill else link(name, drill=token, page=1)
+            count_cell = e(values[1]) if token == drill else link(str(values[1]), drill=token, page=1)
+            grouped_rows.append('<tr><td>' + cell + '</td><td>' + count_cell + '</td>' +
+                                ''.join('<td>' + e("(blank)" if v is None else _display(v)) + '</td>'
+                                        for v in values[2:]) + '</tr>')
         grouped_html = ('<h3>Grouped summary — ' + e(summary_label) + '</h3><p>' +
-                        str(len(grouped_frame)) + ' groups across ' + str(count) + ' matching records.' +
+                        str(len(grouped_frame)) + ' groups across ' + str(group_count) + ' matching records. Click a group or count to see its records.' +
                         (' Showing first 250 groups; export includes all groups.' if len(grouped_frame) > 250 else '') +
                         '</p><div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">' +
                         ''.join(grouped_rows) + '</table></div>')
-    export_label = "Export grouped summary (all groups): " if group else "Export all matching records (visible columns): "
+    drill_html = ""
+    if drill:
+        message = ("Selected group: " + group + " = " + drill_label if drill_found else
+                   "Selected group no longer matches the current filters.")
+        drill_html = '<p><strong>' + e(message) + '</strong> · ' + link("Show all groups' records", drill="", page=1) + '</p>'
+    export_label = ("Export grouped summary (all groups): " if group and not drill
+                    else "Export selected group records (visible columns): " if drill
+                    else "Export all matching records (visible columns): ")
     exports = '<p>' + export_label + ' · '.join(
         link(label, export=kind) for kind, label in (
             ("json", "JSON"), ("jsonl", "JSONL"), ("markdown", "Markdown"),
@@ -749,6 +815,6 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             '<p><a href="' + e(directory) + '">Return to source directory</a> · '
             '<a href="' + e(back) + '">Standard source view</a>'
             + orientation + ' · Read-only, original string identifiers preserved</p>'
-            + warning + path_control + form + column_controls + grouped_html + exports + '<p>' + e(summary) + '</p>' + nav
+            + warning + path_control + form + column_controls + grouped_html + drill_html + exports + '<p>' + e(summary) + '</p>' + nav
             + '<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">'
             + ''.join(rows) + '</table></div>' + nav)
