@@ -26,7 +26,32 @@ def _check_shape(rows, columns):
         raise BrowserError("DataFrame exceeds 100,000 rows or 2,000,000 cells", 413)
 
 
-def _read_json_records(path, pd, limit):
+def _select_json_records(data, expression):
+    from ..editor.json_tools import parse_simple_path
+    if len(expression) > 512:
+        raise ValueError("JSON record path is too long")
+    for part in parse_simple_path(expression):
+        if isinstance(part, int):
+            if not isinstance(data, list) or part >= len(data):
+                raise ValueError("JSON record path not found: " + expression)
+        elif not isinstance(data, dict) or part not in data:
+            raise ValueError("JSON record path not found: " + expression)
+        data = data[part]
+    return data
+
+
+def json_record_path_form(relative, expression=""):
+    """Independent form: changing the collection resets table-specific options."""
+    return ('<form method="get" action="/view" accept-charset="utf-8">'
+            '<input type="hidden" name="format" value="pandas">'
+            '<input type="hidden" name="path" value="' + escape(relative, quote=True) + '">'
+            '<label>JSON record path <input name="record_path" maxlength="512" size="32" value="' +
+            escape(expression or ".", quote=True) + '"></label> '
+            '<button type="submit">Open collection</button> '
+            '<small>Simple jq path, e.g. .feed.entry; . selects the root.</small></form>')
+
+
+def _read_json_records(path, pd, limit, record_path=""):
     """Accept records and indexed records; retain nested values and native scalars."""
     def invalid_constant(value):
         raise ValueError("Nonstandard JSON constant: " + value)
@@ -35,6 +60,8 @@ def _read_json_records(path, pd, limit):
     index_field = None
     if path.suffix.casefold() == ".json":
         data = decode(path.read_text(encoding="utf-8-sig"))
+        if record_path:
+            data = _select_json_records(data, record_path)
         if isinstance(data, dict) and "schema" in data and "data" in data:
             data = data["data"]
         if isinstance(data, dict) and all(isinstance(v, dict) for v in data.values()):
@@ -226,12 +253,12 @@ def _signature(path):
             stat.st_mtime_ns, stat.st_ctime_ns)
 
 
-def _read_frame(path, pd, full):
+def _read_frame(path, pd, full, record_path=""):
     suffix = path.suffix.casefold()
     if suffix == ".bib":
         frame = _read_bib_records(path, pd)
     elif suffix in JSON_EXTENSIONS:
-        frame = _read_json_records(path, pd, MAX_DATA_ROWS + 1)
+        frame = _read_json_records(path, pd, MAX_DATA_ROWS + 1, record_path)
     else:
         frame = pd.read_csv(
             path, sep="\t" if suffix == ".tsv" else ",",
@@ -243,7 +270,7 @@ def _read_frame(path, pd, full):
     return frame
 
 
-def _cached_frame(path, pd, full=False):
+def _cached_frame(path, pd, full=False, record_path=""):
     # All supported sources now use one complete, bounded frame for every view.
     full = True
     with _CACHE_LOCK:
@@ -253,14 +280,11 @@ def _cached_frame(path, pd, full=False):
         for key in list(_CACHE):
             if key[0] == path and key[1] != signature:
                 del _CACHE[key]
-        key = (path, signature, full)
-        complete = (path, signature, True)
-        if not full and complete in _CACHE:
-            key = complete
+        key = (path, signature, full, record_path)
         if key in _CACHE:
             _CACHE.move_to_end(key)
             return _CACHE[key][0]
-        frame = _read_frame(path, pd, full)
+        frame = _read_frame(path, pd, full, record_path)
         if _signature(path) != signature:
             raise BrowserError("Data file changed while reading; retry", 409)
         cells = frame.shape[0] * max(1, frame.shape[1])
@@ -274,7 +298,7 @@ def _cached_frame(path, pd, full=False):
                               or sum(v[1] for v in _CACHE.values()) + size > CACHE_MAX_BYTES
                               or sum(v[2] for v in _CACHE.values()) + cells > CACHE_MAX_CELLS):
                 _CACHE.popitem(last=False)
-            _CACHE[(path, signature, full)] = (frame, size, cells)
+            _CACHE[key] = (frame, size, cells)
         return frame
 
 
@@ -324,7 +348,7 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path=""):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
     path = files.resolve(relative)
@@ -340,6 +364,11 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         import pandas as pd
     except ImportError as exc:
         raise BrowserError("Pandas is not installed; install it to use the DataFrame view", 501) from exc
+    record_path = record_path.strip()
+    if record_path == ".":
+        record_path = ""
+    if record_path and path.suffix.casefold() != ".json":
+        raise BrowserError("JSON record paths require a .json file")
     is_json = path.suffix.casefold() in JSON_EXTENSIONS
     is_bib = path.suffix.casefold() == ".bib"
     if export == "bib" and not is_bib:
@@ -350,7 +379,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     if selected and export == "bib":
         raise BrowserError("Totals are not supported in BibTeX exports")
     try:
-        frame = _cached_frame(path, pd, full=bool(export or selected or transpose))
+        frame = _cached_frame(path, pd, full=bool(export or selected or transpose), record_path=record_path)
     except (UnicodeError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
         raise BrowserError("Invalid data table: " + str(exc), 415) from exc
     if transpose:
@@ -455,6 +484,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
               "sort_type": sort_type, "page_size": page_size, "page": page,
               "total1": total1, "total2": total2, "total3": total3,
               "transpose": int(transpose), "hidden": hidden}
+    if record_path:
+        params["record_path"] = record_path
 
     def link(label, **changes):
         return '<a href="' + e('/view?' + urlencode(dict(params, **changes))) + '">' + e(label) + '</a>'
@@ -481,7 +512,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     back = '/view?' + urlencode({"path": relative} if is_json or is_bib else {"path": relative, "format": "html"})
     parent = str(PurePosixPath(relative).parent)
     directory = '/listing?' + urlencode({"path": "" if parent == "." else parent})
-    reset = '/view?' + urlencode({"path": relative, "format": "pandas", "transpose": int(transpose)})
+    reset = '/view?' + urlencode({"path": relative, "format": "pandas", "transpose": int(transpose),
+                                  "record_path": record_path})
     orientation = "" if is_bib else (" · " + link(
         "Normal view" if transpose else "Transpose", transpose=int(not transpose),
         sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1))
@@ -507,11 +539,14 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         '<label>Total column ' + str(i) + ' <select name="total' + str(i) + '">' +
         options([("", "None")] + [(c, c) for c in shown], chosen) + '</select></label> '
         for i, chosen in enumerate((total1, total2, total3), 1))
+    path_control = json_record_path_form(relative, record_path) if path.suffix.casefold() == ".json" else ""
+    path_hidden = ('<input type="hidden" name="record_path" value="' + e(record_path) + '">'
+                   if record_path else "")
     form = ('<form method="get" action="/view" accept-charset="utf-8">'
             '<input type="hidden" name="format" value="pandas">'
             '<input type="hidden" name="transpose" value="' + str(int(transpose)) + '">'
             '<input type="hidden" name="path" value="' + e(relative) + '">' 
-            '<input type="hidden" name="hidden" value="' + e(hidden) + '">'
+            '<input type="hidden" name="hidden" value="' + e(hidden) + '">' + path_hidden +
             '<label>Filter text <input name="filter" maxlength="200" value="' + e(contains) + '"></label> '
             '<label>Filter column <select name="column">' +
             options([("", "All columns")] + [(c, c) for c in columns], column) + '</select></label> '
@@ -569,6 +604,6 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             '<p><a href="' + e(directory) + '">Return to source directory</a> · '
             '<a href="' + e(back) + '">Standard source view</a>'
             + orientation + ' · Read-only, original string identifiers preserved</p>'
-            + warning + form + column_controls + exports + '<p>' + e(summary) + '</p>' + nav
+            + warning + path_control + form + column_controls + exports + '<p>' + e(summary) + '</p>' + nav
             + '<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">'
             + ''.join(rows) + '</table></div>' + nav)
