@@ -302,28 +302,102 @@ def _cached_frame(path, pd, full=False, record_path=""):
         return frame
 
 
-def _column_totals(frame, selected):
-    """Exact decimal totals for ordinary numeric fields; blanks are missing."""
-    totals = {}
+STATISTICS = {"sum": "Total", "mean": "Mean", "count": "Count",
+              "min": "Minimum", "max": "Maximum", "median": "Median",
+              "std": "Sample standard deviation"}
+
+
+def _column_statistics(frame, selected, stat="sum"):
+    """Numeric statistics on nonblank fields; count also accepts text."""
+    results = {}
+    label = STATISTICS[stat]
     for column in selected:
-        total = Decimal(0)
+        numbers = []
         used = 0
         with localcontext() as ctx:
             ctx.prec = 512
             for index, value in frame[column].items():
                 if value is None or (isinstance(value, str) and not value.strip()):
                     continue
+                used += 1
+                if stat == "count":
+                    continue
                 raw = _display(value).strip()
                 if (len(raw) > 100 or not re.fullmatch(
                         r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,3})?", raw)):
-                    raise BrowserError(f"Cannot total {column}: nonnumeric value at source row {index + 1}")
+                    raise BrowserError(f"Cannot calculate {label.lower()} for {column}: nonnumeric value at source row {index + 1}")
                 number = Decimal(raw)
                 if not number.is_finite() or abs(number.as_tuple().exponent) > 200 or abs(number.adjusted()) > 200:
-                    raise BrowserError(f"Cannot total {column}: number out of range at source row {index + 1}")
-                total += number
-                used += 1
-        totals[column] = format(total, "f") if used else ""
-    return totals
+                    raise BrowserError(f"Cannot calculate {label.lower()} for {column}: number out of range at source row {index + 1}")
+                numbers.append(number)
+            if stat == "count":
+                result = Decimal(used)
+            elif not used or (stat == "std" and used < 2):
+                results[column] = ""
+                continue
+            elif stat == "sum":
+                result = sum(numbers, Decimal(0))
+            elif stat == "min":
+                result = min(numbers)
+            elif stat == "max":
+                result = max(numbers)
+            elif stat == "median":
+                numbers.sort()
+                middle = used // 2
+                result = numbers[middle] if used % 2 else (numbers[middle - 1] + numbers[middle]) / 2
+            else:
+                mean = sum(numbers, Decimal(0)) / used
+                result = mean if stat == "mean" else (
+                    sum(((n - mean) ** 2 for n in numbers), Decimal(0)) / (used - 1)).sqrt()
+                # Avoid printing hundreds of digits for nonterminating results.
+                with localcontext() as rounded:
+                    rounded.prec = 16
+                    result = (+result).normalize()
+        results[column] = format(result, "f")
+    return results
+
+
+def _column_totals(frame, selected):
+    return _column_statistics(frame, selected, "sum")
+
+
+def _group_statistics(frame, pd, group, period, selected, stat):
+    """Aggregate matching rows by scalar value or ISO calendar month/year."""
+    from datetime import date
+    buckets = {}
+    for index, value in frame[group].items():
+        if value is None or (isinstance(value, str) and not value.strip()):
+            key = None
+        elif period != "value":
+            raw = _display(value).strip()
+            try:
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?", raw):
+                    raise ValueError()
+                day = date.fromisoformat(raw[:10])
+            except ValueError as exc:
+                raise BrowserError(f"Expected ISO date YYYY-MM-DD in {group} at source row {index + 1}") from exc
+            key = day.isoformat()[:7 if period == "month" else 4]
+        elif isinstance(value, (str, int, float, bool)):
+            # Preserve the distinction between e.g. numeric 1 and string "1".
+            key = (type(value).__name__, value)
+        else:
+            raise BrowserError(f"Grouping requires scalar values in {group} at source row {index + 1}")
+        buckets.setdefault(key, []).append(index)
+    group_label = group
+    if group_label in selected:
+        group_label += " (group)"
+        while group_label in selected:
+            group_label += "_"
+    count_label = "Records"
+    while count_label in selected or count_label == group_label:
+        count_label += "_"
+    records = []
+    for key, indices in buckets.items():
+        value = key[1] if isinstance(key, tuple) else key
+        records.append({group_label: value, count_label: len(indices),
+                        **_column_statistics(frame.loc[indices], selected, stat)})
+    records.sort(key=lambda row: (row[group_label] is None, _display(row[group_label]).casefold()))
+    return pd.DataFrame(records, columns=[group_label, count_label] + selected, dtype=object)
 
 
 def _transpose_frame(frame, pd):
@@ -348,9 +422,15 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path=""):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value"):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
+    if stat not in STATISTICS or period not in ("value", "month", "year"):
+        raise BrowserError("Unknown statistical operation or grouping period")
+    if period != "value" and not group:
+        raise BrowserError("Select a date column for calendar grouping")
+    if group and export == "bib":
+        raise BrowserError("Grouped statistics cannot be exported as BibTeX")
     path = files.resolve(relative)
     if not path.is_file() or path.suffix.casefold() not in DATAFRAME_EXTENSIONS:
         raise BrowserError("Data file not found", 404)
@@ -400,6 +480,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         raise BrowserError("Show all fields before exporting BibTeX")
     if any(c not in shown for c in selected):
         raise BrowserError("Unknown total column")
+    if group and group not in columns:
+        raise BrowserError("Unknown grouping column")
     if column and column not in columns:
         raise BrowserError("Unknown filter column")
     if sort and sort not in columns:
@@ -419,7 +501,13 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                                       na_position="last")
         else:
             frame = frame.sort_values(by=sort, ascending=not descending, kind="stable", key=lambda values: values.map(_display))
-    totals = _column_totals(frame, selected)
+    totals = _column_statistics(frame, selected, stat)
+    summary_label = STATISTICS[stat]
+    grouped_frame = _group_statistics(frame, pd, group, period, selected, stat) if group else None
+    if export and group:
+        frame = grouped_frame
+        shown = list(frame.columns)
+        totals = {}
     if export:
         frame = frame[shown]
         columns = shown
@@ -435,7 +523,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             frame = frame[columns]
             summary_record = dict.fromkeys(columns)
             summary_record.update(totals)
-            summary_record[label] = "Total"
+            summary_record[label] = summary_label
             frame = pd.concat([frame, pd.DataFrame([summary_record], columns=columns, dtype=object)],
                               ignore_index=True)
         if export == "bib":
@@ -486,6 +574,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
               "transpose": int(transpose), "hidden": hidden}
     if record_path:
         params["record_path"] = record_path
+    params.update(stat=stat, group=group, period=period)
 
     def link(label, **changes):
         return '<a href="' + e('/view?' + urlencode(dict(params, **changes))) + '">' + e(label) + '</a>'
@@ -508,7 +597,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         rows.append(tag + '<th>' + e(number) + '</th>' +
                     ''.join('<td>' + _preview_cell(c, record[c], record if is_bib else None) + '</td>' for c in shown) + '</tr>')
     if totals:
-        rows.append('<tr><th>Total</th>' + ''.join('<td><strong>' + e(totals.get(c, "")) + '</strong></td>' for c in shown) + '</tr>')
+        rows.append('<tr><th>' + e(summary_label) + '</th>' + ''.join('<td><strong>' + e(totals.get(c, "")) + '</strong></td>' for c in shown) + '</tr>')
     back = '/view?' + urlencode({"path": relative} if is_json or is_bib else {"path": relative, "format": "html"})
     parent = str(PurePosixPath(relative).parent)
     directory = '/listing?' + urlencode({"path": "" if parent == "." else parent})
@@ -516,7 +605,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                                   "record_path": record_path})
     orientation = "" if is_bib else (" · " + link(
         "Normal view" if transpose else "Transpose", transpose=int(not transpose),
-        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1))
+        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value"))
     column_links = []
     for c in columns:
         if c in omitted:
@@ -536,7 +625,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                        link("Show all columns", hidden="") + ' · ' +
                        ' · '.join(column_links) + '</p></details>') if columns else ""
     total_controls = ''.join(
-        '<label>Total column ' + str(i) + ' <select name="total' + str(i) + '">' +
+        '<label>Calculate column ' + str(i) + ' <select name="total' + str(i) + '">' +
         options([("", "None")] + [(c, c) for c in shown], chosen) + '</select></label> '
         for i, chosen in enumerate((total1, total2, total3), 1))
     path_control = json_record_path_form(relative, record_path) if path.suffix.casefold() == ".json" else ""
@@ -558,7 +647,13 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             (' checked' if descending else '') + '> Descending</label> '
             '<label>Rows per page <select name="page_size">' +
             options([(n, n) for n in PAGE_SIZES], page_size) + '</select></label> '
-            + total_controls +
+            + '<label>Statistic <select name="stat">' +
+            options(list(STATISTICS.items()), stat) + '</select></label> ' +
+            total_controls + '<label>Group by <select name="group">' +
+            options([("", "None")] + [(c, c) for c in columns], group) + '</select></label> ' +
+            '<label>Grouping <select name="period">' +
+            options([("value", "Exact value"), ("month", "Month (ISO date)"),
+                     ("year", "Year (ISO date)")], period) + '</select></label> ' +
             '<button type="submit">Apply</button> <a href="' + e(reset) + '">Reset</a></form>')
     nav = '<p>' + (' '.join([link("First", page=1), link("Previous", page=page-1)]) if page > 1 else '') 
     nav += ' Page ' + str(page) + ' of ' + str(pages) + ' '
@@ -589,11 +684,25 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     if transpose:
         summary += ' — transposed view'
     if totals:
-        summary += ' — totals across all matching rows (blank values omitted)'
-    exports = '<p>Export all matching records (visible columns): ' + ' · '.join(
+        summary += ' — ' + summary_label.lower() + ' across all matching rows (blank values omitted)'
+    grouped_html = ""
+    if grouped_frame is not None:
+        # Keep raw record navigation intact. Group results are a separate,
+        # derived table above the source rows, with an explicit preview limit.
+        group_columns = list(grouped_frame.columns)
+        grouped_rows = ['<tr>' + ''.join('<th>' + e(c) + '</th>' for c in group_columns) + '</tr>']
+        for values in grouped_frame.head(250).itertuples(index=False, name=None):
+            grouped_rows.append('<tr>' + ''.join('<td>' + e("(blank)" if v is None else _display(v)) + '</td>' for v in values) + '</tr>')
+        grouped_html = ('<h3>Grouped summary — ' + e(summary_label) + '</h3><p>' +
+                        str(len(grouped_frame)) + ' groups across ' + str(count) + ' matching records.' +
+                        (' Showing first 250 groups; export includes all groups.' if len(grouped_frame) > 250 else '') +
+                        '</p><div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">' +
+                        ''.join(grouped_rows) + '</table></div>')
+    export_label = "Export grouped summary (all groups): " if group else "Export all matching records (visible columns): "
+    exports = '<p>' + export_label + ' · '.join(
         link(label, export=kind) for kind, label in (
             ("json", "JSON"), ("jsonl", "JSONL"), ("markdown", "Markdown"),
-            ("csv", "CSV"), ("html", "HTML")) + ((("bib", "BibTeX"),) if is_bib and not selected and not omitted else ())) + '</p>'
+            ("csv", "CSV"), ("html", "HTML")) + ((("bib", "BibTeX"),) if is_bib and not selected and not omitted and not group else ())) + '</p>'
     warning = ""
     if unresolved:
         warning = ('<p><strong>Unresolved BibTeX strings:</strong> ' +
@@ -604,6 +713,6 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             '<p><a href="' + e(directory) + '">Return to source directory</a> · '
             '<a href="' + e(back) + '">Standard source view</a>'
             + orientation + ' · Read-only, original string identifiers preserved</p>'
-            + warning + path_control + form + column_controls + exports + '<p>' + e(summary) + '</p>' + nav
+            + warning + path_control + form + column_controls + grouped_html + exports + '<p>' + e(summary) + '</p>' + nav
             + '<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">'
             + ''.join(rows) + '</table></div>' + nav)
