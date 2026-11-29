@@ -399,3 +399,51 @@ class PandasBrowserTests(unittest.TestCase):
         self.assertIn("Correct the calculation settings before exporting", result)
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, export="json", **opts)
+
+    def test_group_drill_down_preserves_exact_records_and_index(self):
+        import json
+        import re
+        from html import unescape
+        from urllib.parse import urlsplit, parse_qs
+        source = self.root / "publications.json"
+        records = [{"Published": "2024-01-01", "Title": "First"},
+                   {"Published": {"#text": "2025-02-02"}, "Title": "2024 in title"},
+                   {"Published": "2024-03-01", "Title": "Third"},
+                   {"Published": None, "Title": "Unknown"}]
+        source.write_text(json.dumps({"entry": records}), encoding="utf-8")
+        opts = dict(record_path=".entry", group="Published", period="year", stat="count")
+        result = dataframe_preview(self.files, source.name, **opts)
+        href = re.search(r'<a href="([^"]+)">2024</a>', result).group(1)
+        params = parse_qs(urlsplit(unescape(href)).query)
+        drill = params["drill"][0]
+        self.assertEqual(params["record_path"], [".entry"])
+        result = dataframe_preview(self.files, source.name, drill=drill, **opts)
+        self.assertIn("Selected group: Published = 2024", result)
+        self.assertIn("2 matching rows of 4", result)
+        self.assertIn("3 groups across 4 matching records", result)
+        self.assertIn("2024 (selected)", result)
+        self.assertNotIn("<td>2024 in title</td>", result)
+        self.assertIn("Export selected group records", result)
+        data = json.loads(dataframe_preview(self.files, source.name, drill=drill, export="json", **opts))
+        self.assertEqual(data, [records[0], records[2]])
+        result = dataframe_preview(self.files, source.name, drill=drill,
+                                   contains="Third", column="Title", **opts)
+        self.assertIn("1 matching rows of 4", result)
+        result = dataframe_preview(self.files, source.name, drill=drill,
+                                   contains="Unknown", column="Title", **opts)
+        self.assertIn("0 matching rows of 4", result)
+        self.assertIn("Selected group no longer matches", result)
+
+    def test_group_drill_distinguishes_values_and_blanks(self):
+        import json
+        from zefm.server.pandas_table import _group_token
+        source = self.root / "types.json"
+        records = [{"code": 1}, {"code": "1"}, {"code": None}, {"code": " "}]
+        source.write_text(json.dumps(records), encoding="utf-8")
+        for key, expected in ((("int", 1), records[:1]),
+                              (("str", "1"), records[1:2]),
+                              (None, records[2:])):
+            drill = _group_token("code", "value", key)
+            data = json.loads(dataframe_preview(self.files, source.name, group="code",
+                                               drill=drill, export="json"))
+            self.assertEqual(data, expected)
