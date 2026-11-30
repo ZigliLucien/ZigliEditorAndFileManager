@@ -78,3 +78,20 @@ class JsonDatabaseTests(unittest.TestCase):
         self.assertIn("Columns (5 of 5 visible)", result)
         self.assertIn("Edit JSON database", result)
         self.assertIn("0 matching rows of 0", result)
+
+    def test_add_field_to_existing_database(self):
+        from zefm.server.json_database import add_database_field
+        relative = self.create()
+        data, original, digest = read_database(self.files, relative)
+        add_database_field(self.files, relative, digest, "Christmas cards 2026", "string")
+        changed, _, new_digest = read_database(self.files, relative)
+        self.assertEqual(changed["schema"]["fields"][-1],
+                         {"name": "Christmas cards 2026", "type": "string"})
+        for old, new in zip(data["data"], changed["data"]):
+            self.assertEqual(new, dict(old, **{"Christmas cards 2026": None}))
+        self.assertNotEqual(digest, new_digest)
+        self.assertEqual(len(list(self.root.glob("*.bak"))), 1)
+        with self.assertRaises(BrowserError):
+            add_database_field(self.files, relative, digest, "Another", "string")
+        with self.assertRaises(BrowserError):
+            add_database_field(self.files, relative, new_digest, "Name", "string")
