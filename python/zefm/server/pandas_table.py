@@ -22,6 +22,39 @@ MAX_HIDDEN_ROWS = 500
 MAX_DATA_CELLS = 2_000_000
 
 
+def _column_letter(index):
+    """Zero-based index to spreadsheet column label (A, Z, AA, ...)."""
+    label = ""
+    index += 1
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        label = chr(65 + remainder) + label
+    return label
+
+
+def _selection_list(expression, lookup, limit):
+    """Resolve comma/space separated labels, including inclusive ranges."""
+    if len(expression) > 4000:
+        raise ValueError("Selection is too long")
+    tokens = re.split(r"[,\s]+", expression.strip().upper())
+    values = set()
+    for token in tokens:
+        if not token:
+            continue
+        parts = token.split("-")
+        if len(parts) > 2 or any(part not in lookup for part in parts):
+            raise ValueError("Unknown selection: " + token)
+        first, last = lookup[parts[0]], lookup[parts[-1]]
+        if last < first or last - first + 1 > limit:
+            raise ValueError("Invalid or oversized range: " + token)
+        values.update(range(first, last + 1))
+        if len(values) > limit:
+            raise ValueError("Too many selected items (limit " + str(limit) + ")")
+    if not values:
+        raise ValueError("Select at least one item")
+    return values
+
+
 def _check_shape(rows, columns):
     if rows > MAX_DATA_ROWS or rows * max(1, columns) > MAX_DATA_CELLS:
         raise BrowserError("DataFrame exceeds 100,000 rows or 2,000,000 cells", 413)
@@ -463,7 +496,7 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep"):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
     if detail < 0 or (detail and export not in ("", "json")):
@@ -513,8 +546,12 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     revision = sha256(json.dumps([str(path), signature, record_path, transpose],
                                  ensure_ascii=True).encode("ascii")).hexdigest()
     row_notice = ""
+    selection_notice = ""
     excluded = set()
-    if hidden_rows or picked_rows is not None:
+    included = set()
+    if selection_mode not in ("keep", "hide"):
+        raise BrowserError("Invalid row selection mode")
+    if hidden_rows or keep_rows or picked_rows is not None or selection_rows.strip() or selection_columns.strip():
         if row_revision != revision:
             row_notice = "Source or record collection changed. Previous row selection cleared; select rows again."
             if export or detail:
@@ -527,6 +564,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                     raise BrowserError("Invalid source row selection")
                 return {int(v) for v in values}
             excluded = parse_rows(hidden_rows.split(",") if hidden_rows else [], MAX_HIDDEN_ROWS)
+            included = parse_rows(keep_rows.split(",") if keep_rows else [], MAX_HIDDEN_ROWS)
             if picked_rows is not None:
                 additions = parse_rows(picked_rows, max(PAGE_SIZES))
                 if len(excluded | additions) > MAX_HIDDEN_ROWS:
@@ -536,7 +574,22 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                 else:
                     excluded |= additions
                     row_notice = str(len(additions)) + " selected rows hidden; source unchanged."
+            if selection_rows.strip():
+                try:
+                    chosen = _selection_list(selection_rows,
+                                             {str(n): n for n in range(1, source_count + 1)},
+                                             MAX_HIDDEN_ROWS)
+                except ValueError as exc:
+                    selection_notice = str(exc)
+                else:
+                    # Typed row selection replaces the previous manual row restriction.
+                    included = chosen if selection_mode == "keep" else set()
+                    excluded = chosen if selection_mode == "hide" else set()
+                    page = 1
     hidden_rows = ",".join(str(n) for n in sorted(excluded))
+    keep_rows = ",".join(str(n) for n in sorted(included))
+    if included:
+        frame = frame.loc[frame.index.isin([n - 1 for n in included])]
     if excluded:
         frame = frame.loc[~frame.index.isin([n - 1 for n in excluded])]
     unresolved = frame.attrs.get("unresolved_bib_strings", [])
@@ -548,6 +601,16 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     except (ValueError, TypeError) as exc:
         raise BrowserError("Invalid column selection") from exc
     visibility_notice = ""
+    letters = {c: _column_letter(i) for i, c in enumerate(columns)}
+    if selection_columns.strip() and row_revision == revision:
+        try:
+            chosen_columns = _selection_list(selection_columns,
+                                             {letter: i for i, letter in enumerate(letters.values())},
+                                             len(columns))
+        except ValueError as exc:
+            selection_notice = (selection_notice + " · " if selection_notice else "") + str(exc)
+        else:
+            visible_columns = [c for i, c in enumerate(columns) if i in chosen_columns]
     if visible_columns is not None:
         if (not isinstance(visible_columns, list) or
                 any(not isinstance(c, str) or c not in columns for c in visible_columns) or
@@ -716,8 +779,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     params.update(stat=stat, group=group, period=period)
     if drill:
         params["drill"] = drill
-    if excluded:
-        params.update(hidden_rows=hidden_rows, row_revision=revision)
+    if excluded or included:
+        params.update(hidden_rows=hidden_rows, keep_rows=keep_rows, row_revision=revision)
 
     def link(label, **changes):
         return '<a href="' + e('/view?' + urlencode(dict(params, **changes))) + '">' + e(label) + '</a>'
@@ -768,7 +831,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     headings = []
     for c in shown:
         arrow = (' ↓' if descending else ' ↑') if c == sort else ''
-        headings.append('<th>' + link(c + arrow, sort=c, desc=int(not descending) if c == sort else 0, page=1) + '</th>')
+        headings.append('<th><small>' + e(letters[c]) + '</small><br>' + link(c + arrow, sort=c, desc=int(not descending) if c == sort else 0, page=1) + '</th>')
     rows = ['<tr><th>Row (open)</th>' + ''.join(headings) + '</tr>']
     for values in visible.itertuples(index=True, name=None):
         record = dict(zip(columns, values[1:]))
@@ -788,7 +851,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                                   "record_path": record_path})
     orientation = "" if is_bib else (" · " + link(
         "Normal view" if transpose else "Transpose", transpose=int(not transpose),
-        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value", drill="", hidden_rows="", row_revision=""))
+        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value", drill="", hidden_rows="", keep_rows="", row_revision=""))
     column_controls = ""
     if columns:
         # A separate GET form changes visibility without resetting filters,
@@ -798,7 +861,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         checks = ''.join(
             '<label style="display:flex;align-items:center;gap:.3rem;overflow-wrap:anywhere">'
             '<input type="checkbox" name="visible" value="' + e(c) + '"' +
-            (' checked' if c in shown else '') + '> ' + e(c) + '</label>'
+            (' checked' if c in shown else '') + '> <strong>' + e(letters[c]) + '</strong> ' + e(c) + '</label>'
             for c in columns)
         column_controls = ('<details' + (' open' if visible_columns is not None else '') +
                            '><summary>Columns (' + str(len(shown)) + ' of ' +
@@ -830,7 +893,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     path_hidden = ('<input type="hidden" name="record_path" value="' + e(record_path) + '">'
                    if record_path else "")
     rows_hidden = ('<input type="hidden" name="hidden_rows" value="' + e(hidden_rows) + '">'
-                   '<input type="hidden" name="row_revision" value="' + e(revision) + '">' if excluded else "")
+                   '<input type="hidden" name="keep_rows" value="' + e(keep_rows) + '">'
+                   '<input type="hidden" name="row_revision" value="' + e(revision) + '">' if excluded or included else "")
     drill_hidden = ('<input type="hidden" name="drill" value="' + e(drill) + '">' if drill else "")
     form = ('<form method="get" action="/view" accept-charset="utf-8">'
             '<input type="hidden" name="format" value="pandas">'
@@ -885,6 +949,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     elif jump_message:
         nav += '<p>' + e(jump_message) + '</p>'
     summary = str(count) + ' matching rows of ' + str(source_count)
+    if included:
+        summary += ' — ' + str(len(included)) + ' manually selected source rows'
     if excluded:
         summary += ' — ' + str(len(excluded)) + ' manually hidden; excluded from calculations and exports'
     if count:
@@ -930,15 +996,32 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         exports = '<p>Correct the calculation settings before exporting.</p>'
     row_fields = ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
                          for k, v in dict(params, row_revision=revision).items())
+    selection_fields = ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
+                               for k, v in dict(params, row_revision=revision, page=1).items())
+    selection_controls = ('<form method="get" action="/view" accept-charset="utf-8">' +
+                          selection_fields +
+                          '<table class="dataframe-selection" aria-label="Select rows and columns" style="margin:.5rem 0;border:1px solid #ccc"><tbody>' +
+                          control_row("Select",
+                                      '<label>Columns <input name="selection_columns" placeholder="A, D, G" size="16" maxlength="4000"></label>',
+                                      '<label>Rows <input name="selection_rows" placeholder="13, 21, 45" size="20" maxlength="4000"></label>',
+                                      control_select("Rows to", "selection_mode", [("keep", "Keep only"), ("hide", "Hide")], selection_mode),
+                                      '<button type="submit">Apply selection</button>',
+                                      link("Show all rows", hidden_rows="", keep_rows="", row_revision="", page=1),
+                                      link("Show all columns", hidden="", page=1)) +
+                          '</tbody></table><small>Use original column letters and source row numbers; ranges such as A-C or 13-21 work too. Blank fields leave that selection unchanged.</small></form>')
     row_controls = ('<form id="hide-rows-form" method="get" action="/view" accept-charset="utf-8">' +
                     row_fields + '<input type="hidden" name="choose_rows" value="1">' +
                     '<p><button type="submit">Hide selected rows</button> · ' +
                     (link("Restore all hidden rows", hidden_rows="", row_revision="", page=1) + ' · '
                      if excluded else '') +
                     '<small>Check boxes beside row numbers. Source file is unchanged.</small></p></form>')
+    if included:
+        row_controls += '<details><summary>Selected source rows (' + str(len(included)) + ')</summary><p>' + e(keep_rows.replace(",", ", ")) + '</p></details>'
     if excluded:
         row_controls += '<details><summary>Hidden source rows (' + str(len(excluded)) + ')</summary><p>' + e(hidden_rows.replace(",", ", ")) + '</p></details>'
     warning = ('<p role="status">' + e(row_notice) + '</p>') if row_notice else ""
+    if selection_notice:
+        warning += '<p role="alert">' + e(selection_notice) + '</p>'
     if unresolved:
         warning += ('<p><strong>Unresolved BibTeX strings:</strong> ' +
                    e(", ".join(unresolved[:20])) +
@@ -951,6 +1034,6 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             '<p><a href="' + e(directory) + '">Return to source directory</a> · '
             '<a href="' + e(back) + '">Standard source view</a>'
             + orientation + ' · Read-only, original string identifiers preserved</p>'
-            + warning + path_control + form + column_controls + grouped_html + drill_html + exports + '<p>' + e(summary) + '</p>' + nav
+            + warning + path_control + form + selection_controls + column_controls + grouped_html + drill_html + exports + '<p>' + e(summary) + '</p>' + nav
             + row_controls + '<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">'
             + ''.join(rows) + '</table></div>' + nav)
