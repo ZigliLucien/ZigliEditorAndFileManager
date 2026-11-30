@@ -750,7 +750,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing", "print_layout", "print_title"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -809,13 +809,17 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     selection_mode=args.get("selection_mode", "keep"),
                                     row_calc=args.get("row_calc", ""),
                                     row_operation=args.get("row_operation", "both"),
-                                    row_missing=args.get("row_missing", "available"))
+                                    row_missing=args.get("row_missing", "available"),
+                                    print_layout=args.get("print_layout", ""), print_title=args.get("print_title", ""))
                             except BrowserError as exc:
-                                if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
+                                if export or args.get("print_layout") or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
                                 content = ('<h2>DataFrame view</h2><p>' + escape(str(exc)) + '</p>'
                                            + json_record_path_form(rel, args.get("record_path", "")))
                                 self._send(exc.status, page(rel, content))
+                                return
+                            if args.get("print_layout"):
+                                self._send(200, content.encode("utf-8"))
                                 return
                             if export:
                                 from urllib.parse import quote
@@ -832,7 +836,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing", "print_layout", "print_title"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
