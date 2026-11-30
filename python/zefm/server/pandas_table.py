@@ -537,9 +537,13 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep", row_calc="", row_operation="both", row_missing="available"):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep", row_calc="", row_operation="both", row_missing="available", print_layout="", print_title=""):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
+    if print_layout not in ("", "table", "list") or len(print_title) > 200:
+        raise BrowserError("Invalid print options")
+    if print_layout and (export or detail):
+        raise BrowserError("Print preview requires the DataFrame record view")
     if detail < 0 or (detail and export not in ("", "json")):
         raise BrowserError("Invalid record detail options")
     if row_operation not in ("sum", "mean", "both") or row_missing not in ("available", "complete"):
@@ -600,7 +604,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     if hidden_rows or keep_rows or picked_rows is not None or selection_rows.strip() or selection_columns.strip():
         if row_revision != revision:
             row_notice = "Source or record collection changed. Previous row selection cleared; select rows again."
-            if export or detail:
+            if export or detail or print_layout:
                 raise BrowserError(row_notice, 409)
         else:
             def parse_rows(values, limit):
@@ -857,6 +861,45 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                        (' selected' if value == selected else '') + '>' +
                        e(label) + '</option>' for value, label in items)
 
+    if print_layout:
+        if calculation_error or row_calc_error or selection_notice or visibility_notice:
+            raise BrowserError("Correct the view settings before printing", 409)
+        if count > 1000:
+            raise BrowserError("Print preview is limited to 1000 matching records; narrow the selection", 413)
+        title = print_title.strip() or path.stem
+        # Only the current visible source fields are printed. No row numbers,
+        # calculation footers, group totals or hidden contact information.
+        def print_value(value):
+            return e(_display(value))
+        if print_layout == "table":
+            body = '<table><thead><tr>' + ''.join('<th>' + e(c) + '</th>' for c in shown) + '</tr></thead><tbody>'
+            body += ''.join('<tr>' + ''.join('<td>' + print_value(v) + '</td>' for v in record) + '</tr>'
+                            for record in frame[shown].itertuples(index=False, name=None))
+            body += '</tbody></table>'
+        else:
+            blocks = []
+            for record in frame[shown].itertuples(index=False, name=None):
+                lines = [print_value(v) for v in record if _display(v).strip()]
+                blocks.append('<article>' + ('<strong>' + lines[0] + '</strong>' +
+                              ''.join('<div>' + v + '</div>' for v in lines[1:]) if lines else '<em>Blank record</em>') +
+                              '</article>')
+            body = '<section class="contact-list">' + ''.join(blocks) + '</section>'
+        if len(body.encode("utf-8")) > 2 * 1024 * 1024:
+            raise BrowserError("Print preview exceeds 2 MiB; narrow the selection or hide long fields", 413)
+        return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + e(title) + '</title>'
+                '<style>body{font:12pt/1.4 system-ui,sans-serif;color:#222;max-width:950px;margin:1.5rem auto;padding:0 1rem}'
+                'h1{font-size:19pt;margin:0 0 .4em}table{border-collapse:collapse;width:100%;table-layout:fixed}'
+                'th,td{text-align:left;padding:.35em .5em;vertical-align:top;border-bottom:1px solid #bbb;white-space:pre-wrap;overflow-wrap:anywhere}'
+                'thead{display:table-header-group}tr,article{break-inside:avoid;page-break-inside:avoid}'
+                '.contact-list{column-count:2;column-gap:2rem}article{margin:0 0 .8em;padding:0 0 .6em;border-bottom:1px solid #ccc;white-space:pre-wrap;overflow-wrap:anywhere}'
+                '.toolbar{border-bottom:1px solid #bbb;padding:.6em 0;margin-bottom:1rem;font-size:11pt}'
+                '@media screen and (max-width:600px){.contact-list{column-count:1}}'
+                '@page{margin:15mm}@media print{body{margin:0;padding:0;max-width:none;font-size:11pt}.toolbar{display:none}}'
+                '</style></head><body><div class="toolbar">' + link("Back to DataFrame") +
+                ' · Use your browser Print command (Ctrl+P / Cmd+P) to print or save as PDF. '
+                'Disable browser headers and footers for a clean page.</div>'
+                '<h1>' + e(title) + '</h1><p>' + e(count) + ' records</p>' + body + '</body></html>')
+
     if detail:
         # Always show every source field, including fields hidden in the table.
         record = dict(zip(columns, frame.iloc[position].tolist()))
@@ -1067,6 +1110,16 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             ("csv", "CSV"), ("html", "HTML")) + ((("bib", "BibTeX"),) if is_bib and not selected and not omitted and not group and not row_calc.strip() else ())) + '</p>'
     if calculation_error or row_calc_error:
         exports = '<p>Correct the calculation settings before exporting.</p>'
+    print_fields = ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
+                           for k, v in params.items())
+    print_controls = ('<form method="get" action="/view" accept-charset="utf-8">' + print_fields +
+                      '<p><label>Print title <input name="print_title" maxlength="200" placeholder="Gift list"></label> '
+                      '<label>Layout <select name="print_layout"><option value="list">Address / record list</option>'
+                      '<option value="table">Table</option></select></label> '
+                      '<button type="submit">Print preview</button></p>'
+                      '<small>Print all matching records, not just the current page; visible source fields only.</small></form>')
+    if calculation_error or row_calc_error:
+        print_controls = ""
     row_fields = ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
                          for k, v in dict(params, row_revision=revision).items())
     selection_fields = ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
@@ -1112,6 +1165,6 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             '<a href="' + e(back) + '">Standard source view</a>'
             + orientation + (' · <a href="' + e("/database?" + urlencode({"path": relative})) + '">Edit JSON database</a>' if managed_database else "")
             + ' · Read-only, original string identifiers preserved</p>'
-            + warning + path_control + form + selection_controls + column_controls + grouped_html + drill_html + exports + '<p>' + e(summary) + '</p>' + nav
+            + warning + path_control + form + selection_controls + column_controls + grouped_html + drill_html + exports + print_controls + '<p>' + e(summary) + '</p>' + nav
             + row_controls + '<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">'
             + ''.join(rows) + '</table></div>' + nav)
