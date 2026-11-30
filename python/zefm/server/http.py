@@ -46,7 +46,7 @@ from .image_preview import image_preview
 from .text_preview import preview_text
 from .delimited_preview import csv_preview
 from .pandas_table import dataframe_preview, DATAFRAME_EXTENSIONS, JSON_EXTENSIONS, json_record_path_form
-from .json_database import create_database, new_database_page, database_page, save_database_row
+from .json_database import create_database, new_database_page, database_page, save_database_row, add_database_field
 from .content_search import search_text
 from .structured_preview import transformed_document
 from .document_build import markdown_html, checked_source, build_pdf
@@ -1187,6 +1187,19 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                                    args["numeric"], args["names"], int(blanks))
                     self._send(303, b"", extra={"Location": "/database?" + urlencode({"path": relative})})
                 elif route == "/database":
+                    if args.get("action") == "add_field":
+                        if set(args) != {"csrf", "path", "digest", "action", "field", "kind"}:
+                            raise BrowserError("Unexpected add-field parameters")
+                        with database_lock:
+                            add_database_field(files, args["path"], args["digest"], args["field"],
+                                               args["kind"], file_in_use)
+                        if file_saved is not None:
+                            try:
+                                file_saved(str(files.resolve(args["path"])))
+                            except Exception:
+                                pass
+                        self._send(303, b"", extra={"Location": "/database?" + urlencode({"path": args["path"]})})
+                        return
                     if not {"csrf", "path", "digest", "row"} <= set(args):
                         raise BrowserError("Missing database save fields")
                     values = {k[1:]: v for k, v in args.items() if k.startswith("v") and k[1:].isdigit()}
