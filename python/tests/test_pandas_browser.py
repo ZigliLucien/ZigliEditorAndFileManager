@@ -535,3 +535,39 @@ class PandasBrowserTests(unittest.TestCase):
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, visible_columns=["missing"],
                               record_path=".properties.periods")
+
+    def test_row_hiding_preserves_source_and_calculations(self):
+        import json
+        import re
+        source = self.root / "rows.json"
+        records = [{"name": "A", "amount": 10}, {"name": "B", "amount": 20},
+                   {"name": "A", "amount": 30}]
+        source.write_text(json.dumps({"entry": records}), encoding="utf-8")
+        original = source.read_bytes()
+        opts = dict(record_path=".entry", sort="amount", sort_type="number", descending=True)
+        result = dataframe_preview(self.files, source.name, **opts)
+        revision = re.search(r'name="row_revision" value="([0-9a-f]{64})"', result).group(1)
+        result = dataframe_preview(self.files, source.name, picked_rows=["2"], row_revision=revision,
+                                   total1="amount", group="name", **opts)
+        self.assertIn("2 matching rows of 3", result)
+        self.assertIn("1 manually hidden", result)
+        self.assertIn("<strong>40</strong>", result)
+        self.assertIn("1 groups across 2 matching records", result)
+        self.assertIn("Restore all hidden rows", result)
+        self.assertNotIn('name="picked" value="2"', result)
+        data = json.loads(dataframe_preview(self.files, source.name, hidden_rows="2",
+                                          row_revision=revision, export="json", **opts))
+        self.assertEqual(data, [records[2], records[0]])
+        result = dataframe_preview(self.files, source.name, hidden_rows="2",
+                                   picked_rows=["3"], row_revision=revision, **opts)
+        self.assertIn("1 matching rows of 3", result)
+        self.assertIn("2 manually hidden", result)
+        self.assertEqual(source.read_bytes(), original)
+        source.write_text(json.dumps({"entry": records + [{"name": "C", "amount": 40}]}),
+                          encoding="utf-8")
+        result = dataframe_preview(self.files, source.name, hidden_rows="2", row_revision=revision, **opts)
+        self.assertIn("Previous row selection cleared", result)
+        self.assertIn("4 matching rows of 4", result)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, hidden_rows="2",
+                              row_revision=revision, export="json", **opts)
