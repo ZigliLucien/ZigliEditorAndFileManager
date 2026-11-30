@@ -705,3 +705,16 @@ class PandasBrowserTests(unittest.TestCase):
         source.write_text(json.dumps([{"Name": "X", "Address": "line\n" * 6}]), encoding="utf-8")
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, print_layout="avery5160")
+
+    def test_avery_alignment_offsets(self):
+        import json
+        source = self.root / "alignment.json"
+        source.write_text(json.dumps([{"Name": "Example", "Address": "One Main Street"}]),
+                          encoding="utf-8")
+        result = dataframe_preview(self.files, source.name, print_layout="avery5160",
+                                   label_x=-2, label_y=3)
+        self.assertIn("transform:translate(-2mm,3mm)", result)
+        self.assertIn('name="label_x" min="-5" max="5" step="1" value="-2"', result)
+        self.assertIn("Adjust alignment", result)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, print_layout="avery5160", label_x=6)
