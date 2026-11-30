@@ -1,0 +1,211 @@
+"""Small schema-defined JSON tables, editable one row at a time."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import tempfile
+import uuid
+from html import escape
+from pathlib import Path
+from urllib.parse import urlencode
+
+from .file_manager import BrowserError, MAX_EDIT_BYTES, _child_name
+
+MAX_FIELDS = 20
+MAX_ROWS = 1000
+PAGE_SIZE = 25
+
+
+def _encode(data):
+    result = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    if len(result.encode("utf-8")) > MAX_EDIT_BYTES:
+        raise BrowserError("Database exceeds the browser editing limit", 413)
+    return result
+
+
+def _new_file(path, content):
+    """Publish complete contents without overwriting an existing file."""
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".zefm-db-", delete=False) as handle:
+            tmp = Path(handle.name)
+            handle.write(content.encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(tmp, path)
+    except FileExistsError as exc:
+        raise BrowserError("A file with that name already exists", 409) from exc
+    except OSError as exc:
+        raise BrowserError("Cannot create database or backup: " + str(exc), 403) from exc
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def create_database(files, directory, filename, fields_text, numeric_text, names_text, blank_rows):
+    fields = [v.strip() for v in fields_text.split(",")]
+    numbers = {v.strip() for v in numeric_text.split(",") if v.strip()}
+    if (not fields or len(fields) > MAX_FIELDS or len(set(fields)) != len(fields)
+            or any(not v or len(v) > 100 or any(ord(c) < 32 for c in v) for v in fields)
+            or not numbers <= set(fields)):
+        raise BrowserError("Enter unique, nonblank field names and valid numeric fields (maximum 20 fields)")
+    names = [v.strip() for v in names_text.splitlines() if v.strip()]
+    if names and fields[0] in numbers:
+        raise BrowserError("The first field must be text when entering names")
+    if not 0 <= blank_rows <= MAX_ROWS or len(names) + blank_rows > MAX_ROWS:
+        raise BrowserError("At most 1000 records are supported")
+    schema = {"zefm_table": 1, "fields": [
+        {"name": v, "type": "number" if v in numbers else "string"} for v in fields]}
+    rows = [dict.fromkeys(fields) for _ in range(len(names) + blank_rows)]
+    for record, name in zip(rows, names):
+        record[fields[0]] = name
+    content = _encode({"schema": schema, "data": rows})
+    parent = files.resolve(directory)
+    if not parent.is_dir():
+        raise BrowserError("Directory not found", 404)
+    filename = _child_name(filename)
+    if not filename.lower().endswith(".json"):
+        filename = _child_name(filename + ".json")
+    target = parent / filename
+    _new_file(target, content)
+    return files.relative(target)
+
+
+def read_database(files, relative):
+    if not relative.lower().endswith(".json") or (files.root / relative).is_symlink():
+        raise BrowserError("Choose a ZEFM JSON database")
+    content, digest = files.read_text(relative)
+    try:
+        data = json.loads(content)
+        schema = data["schema"]
+        fields = schema["fields"]
+        rows = data["data"]
+        if (set(data) != {"schema", "data"} or set(schema) != {"zefm_table", "fields"}
+                or schema["zefm_table"] != 1 or not isinstance(fields, list)
+                or not 1 <= len(fields) <= MAX_FIELDS or not isinstance(rows, list)
+                or len(rows) > MAX_ROWS):
+            raise ValueError()
+        names = [f["name"] for f in fields]
+        if (len(set(names)) != len(names) or any(set(f) != {"name", "type"} or
+                not isinstance(f["name"], str) or not f["name"] or len(f["name"]) > 100 or
+                f["type"] not in ("number", "string") for f in fields)):
+            raise ValueError()
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != set(names):
+                raise ValueError()
+            for f in fields:
+                value = row[f["name"]]
+                if value is not None and (
+                    (f["type"] == "string" and not isinstance(value, str)) or
+                    (f["type"] == "number" and
+                     (type(value) not in (int, float) or
+                      (isinstance(value, float) and not math.isfinite(value))))):
+                    raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise BrowserError("Not a valid ZEFM editable JSON database; use the read-only DataFrame for other JSON files", 415) from exc
+    return data, content, digest
+
+
+def _cell(raw, kind):
+    if not raw.strip():
+        return None
+    if kind == "string":
+        return raw
+    if len(raw) > 100 or not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", raw.strip()):
+        raise BrowserError("Numeric fields require a number or a blank")
+    value = json.loads(raw.strip())
+    if isinstance(value, float) and not math.isfinite(value):
+        raise BrowserError("Numeric fields require finite numbers")
+    return value
+
+
+def save_database_row(files, relative, digest, row, values, file_in_use=None):
+    path = files.resolve(relative)
+    if file_in_use is not None and file_in_use(path):
+        raise BrowserError("Close this file in the desktop editor before changing the database", 409)
+    data, original, current = read_database(files, relative)
+    if current != digest:
+        raise BrowserError("Database changed since opening; reload before saving", 409)
+    fields = data["schema"]["fields"]
+    rows = data["data"]
+    if row == 0:
+        if values or len(rows) >= MAX_ROWS:
+            raise BrowserError("Cannot add another row")
+        rows.append({f["name"]: None for f in fields})
+    elif 1 <= row <= len(rows) and set(values) == {str(i) for i in range(len(fields))}:
+        rows[row - 1] = {f["name"]: _cell(values[str(i)], f["type"]) for i, f in enumerate(fields)}
+    else:
+        raise BrowserError("Invalid row or field selection")
+    content = _encode(data)
+    if content != original:
+        # One private, uniquely named backup per successful edit attempt.
+        backup = path.with_name(path.name + ".backup-" + uuid.uuid4().hex[:12] + ".bak")
+        _new_file(backup, original)
+        files.save_text(relative, content, digest)
+    return len(rows) if row == 0 else row
+
+
+def _e(value):
+    return escape(str(value), quote=True)
+
+
+def _hidden(name, value):
+    return '<input type="hidden" name="' + _e(name) + '" value="' + _e(value) + '">'
+
+
+def _url(route, **params):
+    return _e(route + "?" + urlencode(params))
+
+
+def new_database_page(directory, token):
+    return ('<h2>New JSON database</h2><form method="post" action="/new-database" accept-charset="utf-8">' +
+            _hidden("path", directory) + _hidden("csrf", token) +
+            '<p><label>Filename <input name="name" value="grades.json" required></label></p>'
+            '<p><label>Field names (comma separated)<br><input name="fields" style="width:95%" '
+            'value="Name, Exam 1, Exam 2, Final, Grade" required></label></p>'
+            '<p><label>Numeric fields (comma separated)<br><input name="numeric" style="width:95%" '
+            'value="Exam 1, Exam 2, Final"></label></p>'
+            '<p><label>Names or first-column values (one per line, optional)<br>'
+            '<textarea name="names" style="min-height:8rem"></textarea></label></p>'
+            '<p><label>Additional blank rows <input name="blanks" type="number" min="0" max="1000" value="5"></label></p>'
+            '<button type="submit">Create database</button></form>'
+            '<p><a href="' + _url("/listing", path=directory) + '">Back to directory</a></p>')
+
+
+def database_page(files, relative, token, page=1):
+    data, _, digest = read_database(files, relative)
+    fields, rows = data["schema"]["fields"], data["data"]
+    pages = max(1, (len(rows) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = max(1, min(page, pages))
+    start = (page - 1) * PAGE_SIZE
+    base = _hidden("csrf", token) + _hidden("path", relative) + _hidden("digest", digest)
+    forms = []
+    table = ['<tr><th>Row</th>' + ''.join('<th>' + _e(f["name"]) + '</th>' for f in fields) + '<th></th></tr>']
+    for i, row in enumerate(rows[start:start + PAGE_SIZE], start + 1):
+        form_id = "db-row-" + str(i)
+        forms.append('<form id="' + form_id + '" method="post" action="/database">' +
+                     base + _hidden("row", i) + '</form>')
+        cells = []
+        for j, f in enumerate(fields):
+            value = row[f["name"]]
+            cells.append('<td><input form="' + form_id + '" name="v' + str(j) +
+                         '" aria-label="' + _e(f["name"] + " row " + str(i)) +
+                         '" style="width:100%;min-width:7em;box-sizing:border-box" value="' +
+                         _e("" if value is None else value) + '"' +
+                         (' inputmode="decimal"' if f["type"] == "number" else '') + '></td>')
+        table.append('<tr><th>' + str(i) + '</th>' + ''.join(cells) +
+                     '<td><button form="' + form_id + '" type="submit">Save</button></td></tr>')
+    nav = ('<p>' + ('<a href="' + _url("/database", path=relative, page=page-1) + '">Previous</a> · ' if page > 1 else '') +
+           'Page ' + str(page) + ' of ' + str(pages) +
+           (' · <a href="' + _url("/database", path=relative, page=page+1) + '">Next</a>' if page < pages else '') + '</p>')
+    return ('<h2>' + _e(relative) + ' — Edit JSON database</h2>'
+            '<p><a href="' + _url("/view", path=relative, format="pandas") + '">DataFrame view</a> · '
+            '<a href="' + _url("/listing", path=files.relative(files.resolve(relative).parent)) + '">Directory</a></p>'
+            '<p>Save each edited row before moving to another row or page. Blank cells are JSON null. '
+            'Numeric columns accept numbers; a backup is made before each change.</p>' + nav +
+            ''.join(forms) + '<div style="overflow-x:auto"><table border="1" cellpadding="4">' +
+            ''.join(table) + '</table></div>' + nav +
+            '<form method="post" action="/database">' + base + _hidden("row", 0) +
+            '<button type="submit">Add blank row</button></form>')
