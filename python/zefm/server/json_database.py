@@ -147,6 +147,29 @@ def save_database_row(files, relative, digest, row, values, file_in_use=None):
     return len(rows) if row == 0 else row
 
 
+def add_database_field(files, relative, digest, name, kind, file_in_use=None):
+    """Append a blank field to every record, with the same protection as row saves."""
+    path = files.resolve(relative)
+    if file_in_use is not None and file_in_use(path):
+        raise BrowserError("Close this file in the desktop editor before changing the database", 409)
+    data, original, current = read_database(files, relative)
+    if current != digest:
+        raise BrowserError("Database changed since opening; reload before saving", 409)
+    fields = data["schema"]["fields"]
+    name = name.strip()
+    if (not name or len(name) > 100 or any(ord(c) < 32 for c in name)
+            or kind not in ("string", "number") or name in {f["name"] for f in fields}
+            or len(fields) >= MAX_FIELDS):
+        raise BrowserError("Enter a new unique field name and valid type (maximum 20 fields)")
+    fields.append({"name": name, "type": kind})
+    for row in data["data"]:
+        row[name] = None
+    content = _encode(data)
+    backup = path.with_name(path.name + ".backup-" + uuid.uuid4().hex[:12] + ".bak")
+    _new_file(backup, original)
+    files.save_text(relative, content, digest)
+
+
 def _e(value):
     return escape(str(value), quote=True)
 
@@ -208,4 +231,10 @@ def database_page(files, relative, token, page=1):
             ''.join(forms) + '<div style="overflow-x:auto"><table border="1" cellpadding="4">' +
             ''.join(table) + '</table></div>' + nav +
             '<form method="post" action="/database">' + base + _hidden("row", 0) +
-            '<button type="submit">Add blank row</button></form>')
+            '<button type="submit">Add blank row</button></form>' +
+            '<form method="post" action="/database">' + base +
+            '<input type="hidden" name="action" value="add_field">' +
+            '<p><label>New field <input name="field" required maxlength="100" placeholder="Christmas cards 2026"></label> '
+            '<label>Type <select name="kind"><option value="string">Text</option><option value="number">Number</option></select></label> '
+            '<button type="submit">Add field</button></p>'
+            '<small>The new field starts blank in every record. Save any pending row edits before adding it.</small></form>')
