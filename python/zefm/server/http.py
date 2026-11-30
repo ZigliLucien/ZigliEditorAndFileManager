@@ -750,7 +750,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -806,7 +806,10 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     picked_rows=picked_rows, keep_rows=args.get("keep_rows", ""),
                                     selection_columns=args.get("selection_columns", ""),
                                     selection_rows=args.get("selection_rows", ""),
-                                    selection_mode=args.get("selection_mode", "keep"))
+                                    selection_mode=args.get("selection_mode", "keep"),
+                                    row_calc=args.get("row_calc", ""),
+                                    row_operation=args.get("row_operation", "both"),
+                                    row_missing=args.get("row_missing", "available"))
                             except BrowserError as exc:
                                 if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
@@ -829,7 +832,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
