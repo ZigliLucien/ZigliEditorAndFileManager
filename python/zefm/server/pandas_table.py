@@ -462,7 +462,7 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
     if detail < 0 or (detail and export not in ("", "json")):
@@ -513,6 +513,21 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             raise ValueError("Unknown hidden column")
     except (ValueError, TypeError) as exc:
         raise BrowserError("Invalid column selection") from exc
+    visibility_notice = ""
+    if visible_columns is not None:
+        if (not isinstance(visible_columns, list) or
+                any(not isinstance(c, str) or c not in columns for c in visible_columns) or
+                len(set(visible_columns)) != len(visible_columns)):
+            raise BrowserError("Invalid visible column selection")
+        if not visible_columns and columns:
+            visibility_notice = "Select at least one column. Previous selection retained."
+        else:
+            visible_set = set(visible_columns)
+            omitted = [c for c in columns if c not in visible_set]
+            hidden = json.dumps(omitted, ensure_ascii=False) if omitted else ""
+            total1, total2, total3 = (c if c in visible_set else "" for c in (total1, total2, total3))
+            selected = list(dict.fromkeys(c for c in (total1, total2, total3) if c))
+        page = 1
     shown = [c for c in columns if c not in omitted]
     if columns and not shown:
         raise BrowserError("At least one column must remain visible")
@@ -736,24 +751,28 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     orientation = "" if is_bib else (" · " + link(
         "Normal view" if transpose else "Transpose", transpose=int(not transpose),
         sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value", drill=""))
-    column_links = []
-    for c in columns:
-        if c in omitted:
-            changed = [v for v in omitted if v != c]
-            label = "Show " + c
-        elif len(shown) > 1:
-            changed = omitted + [c]
-            label = "Hide " + c
-        else:
-            continue
-        column_links.append(link(label, hidden=json.dumps(changed, ensure_ascii=False),
-                                 total1="" if total1 == c else total1,
-                                 total2="" if total2 == c else total2,
-                                 total3="" if total3 == c else total3))
-    column_controls = ('<details><summary>Columns (' + str(len(shown)) + ' of ' +
-                       str(len(columns)) + ' visible)</summary><p>' +
-                       link("Show all columns", hidden="") + ' · ' +
-                       ' · '.join(column_links) + '</p></details>') if columns else ""
+    column_controls = ""
+    if columns:
+        # A separate GET form changes visibility without resetting filters,
+        # sort, grouping, or the selected JSON record collection.
+        fields = ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
+                         for k, v in dict(params, page=1).items())
+        checks = ''.join(
+            '<label style="display:flex;align-items:center;gap:.3rem;overflow-wrap:anywhere">'
+            '<input type="checkbox" name="visible" value="' + e(c) + '"' +
+            (' checked' if c in shown else '') + '> ' + e(c) + '</label>'
+            for c in columns)
+        column_controls = ('<details' + (' open' if visible_columns is not None else '') +
+                           '><summary>Columns (' + str(len(shown)) + ' of ' +
+                           str(len(columns)) + ' visible)</summary>' +
+                           ('<p role="alert">' + e(visibility_notice) + '</p>' if visibility_notice else '') +
+                           '<form method="get" action="/view" accept-charset="utf-8">' +
+                           fields + '<input type="hidden" name="choose_columns" value="1">' +
+                           '<p><small>Check the columns to display; uncheck the rest.</small></p>'
+                           '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));'
+                           'gap:.4rem .8rem;margin:.5rem 0">' + checks + '</div>'
+                           '<p><button type="submit">Apply columns</button> · ' +
+                           link("Show all columns", hidden="", page=1) + '</p></form></details>')
     def control_select(label, name, items, selected):
         return ('<label>' + e(label) + ' <select name="' + e(name) +
                 '" style="max-width:100%">' + options(items, selected) +
