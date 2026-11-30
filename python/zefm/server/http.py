@@ -750,7 +750,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing", "print_layout", "print_title", "label_start"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing", "print_layout", "print_title", "label_start", "label_x", "label_y"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -779,6 +779,9 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                             raw_label_start = args.get("label_start", "1")
                             if not raw_label_start.isascii() or not raw_label_start.isdigit() or len(raw_label_start) > 2 or not 1 <= int(raw_label_start) <= 30:
                                 raise BrowserError("Invalid first label position")
+                            offsets = [args.get("label_x", "0"), args.get("label_y", "0")]
+                            if any(v not in {str(n) for n in range(-5, 6)} for v in offsets):
+                                raise BrowserError("Invalid label alignment offset")
                             export = args.get("export", "")
                             visible_columns = None
                             if "choose_columns" in args or "visible" in args:
@@ -814,7 +817,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     row_operation=args.get("row_operation", "both"),
                                     row_missing=args.get("row_missing", "available"),
                                     print_layout=args.get("print_layout", ""), print_title=args.get("print_title", ""),
-                                    label_start=int(raw_label_start))
+                                    label_start=int(raw_label_start), label_x=int(offsets[0]), label_y=int(offsets[1]))
                             except BrowserError as exc:
                                 if export or args.get("print_layout") or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
@@ -840,7 +843,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing", "print_layout", "print_title", "label_start"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked", "keep_rows", "selection_columns", "selection_rows", "selection_mode", "row_calc", "row_operation", "row_missing", "print_layout", "print_title", "label_start", "label_x", "label_y"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
