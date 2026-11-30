@@ -537,10 +537,10 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep", row_calc="", row_operation="both", row_missing="available", print_layout="", print_title=""):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep", row_calc="", row_operation="both", row_missing="available", print_layout="", print_title="", label_start=1):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
-    if print_layout not in ("", "table", "list") or len(print_title) > 200:
+    if print_layout not in ("", "table", "list", "avery5160") or len(print_title) > 200 or not 1 <= label_start <= 30:
         raise BrowserError("Invalid print options")
     if print_layout and (export or detail):
         raise BrowserError("Print preview requires the DataFrame record view")
@@ -871,6 +871,50 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         # calculation footers, group totals or hidden contact information.
         def print_value(value):
             return e(_display(value))
+        if print_layout == "avery5160":
+            from textwrap import wrap
+            from unicodedata import east_asian_width
+            labels = [""] * (label_start - 1)
+            for number, record in zip(frame.index, frame[shown].itertuples(index=False, name=None)):
+                lines = []
+                for value in record:
+                    for line in _display(value).splitlines():
+                        if line.strip():
+                            # Conservative character width for a 10pt monospace label.
+                            width = 14 if any(east_asian_width(c) in ("W", "F") for c in line) else 28
+                            lines.extend(wrap(line.strip(), width=width, break_long_words=True,
+                                              break_on_hyphens=False))
+                if len(lines) > 5:
+                    raise BrowserError(f"Address label at source row {number + 1} exceeds five lines; hide unnecessary fields or shorten the address")
+                if not lines:
+                    raise BrowserError(f"Blank address label at source row {number + 1}; exclude the blank record")
+                labels.append(e("\n".join(lines)))
+            sheets = []
+            for offset in range(0, len(labels), 30):
+                cells = []
+                for i, value in enumerate(labels[offset:offset + 30]):
+                    x = .1875 + (i % 3) * 2.75
+                    y = .5 + (i // 3)
+                    cells.append(f'<div class="address-label" style="left:{x}in;top:{y}in">{value}</div>')
+                sheets.append('<section class="label-sheet">' + ''.join(cells) + '</section>')
+            return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + e(title) + '</title>'
+                    '<style>@page{size:letter portrait;margin:0}'
+                    'body{margin:0;color:black;background:#eee;font:12pt system-ui,sans-serif}'
+                    '.toolbar{margin:1rem auto;max-width:8.5in;padding:0 .5rem}'
+                    '.label-sheet{position:relative;width:8.5in;height:11in;background:white;margin:1rem auto;box-shadow:0 0 4px #aaa}'
+                    '.address-label{position:absolute;box-sizing:border-box;width:2.625in;height:1in;'
+                    'padding:.08in .09in;display:flex;align-items:center;white-space:pre-wrap;'
+                    'font:10pt/12pt monospace;overflow-wrap:anywhere;outline:1px dashed #ccc}'
+                    '@media print{body{background:white}.toolbar{display:none}'
+                    '.label-sheet{margin:0;box-shadow:none;height:10.99in;break-after:page;page-break-after:always}'
+                    '.label-sheet:last-child{break-after:auto;page-break-after:auto}.address-label{outline:none}}'
+                    '</style></head><body><div class="toolbar">' + link("Back to DataFrame") +
+                    '<h2>Avery 5160 / 8160 — ' + e(count) + ' labels</h2>'
+                    '<p>US Letter, portrait, 100% scale (actual size), margins none, headers and footers off. '
+                    'Print a plain-paper test and compare against your label sheet first. '
+                    'Only visible columns are printed, in source column order. Starting position: ' +
+                    e(label_start) + ' (left to right, top to bottom).</p></div>' +
+                    ''.join(sheets) + '</body></html>')
         if print_layout == "table":
             body = '<table><thead><tr>' + ''.join('<th>' + e(c) + '</th>' for c in shown) + '</tr></thead><tbody>'
             body += ''.join('<tr>' + ''.join('<td>' + print_value(v) + '</td>' for v in record) + '</tr>'
@@ -1115,7 +1159,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     print_controls = ('<form method="get" action="/view" accept-charset="utf-8">' + print_fields +
                       '<p><label>Print title <input name="print_title" maxlength="200" placeholder="Gift list"></label> '
                       '<label>Layout <select name="print_layout"><option value="list">Address / record list</option>'
-                      '<option value="table">Table</option></select></label> '
+                      '<option value="table">Table</option><option value="avery5160">Avery 5160 / 8160 (30 labels)</option></select></label> '
+                      '<label>First label <input type="number" name="label_start" min="1" max="30" value="1" style="width:4em"></label> '
                       '<button type="submit">Print preview</button></p>'
                       '<small>Print all matching records, not just the current page; visible source fields only.</small></form>')
     if calculation_error or row_calc_error:
