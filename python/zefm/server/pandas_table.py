@@ -754,10 +754,21 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                        str(len(columns)) + ' visible)</summary><p>' +
                        link("Show all columns", hidden="") + ' · ' +
                        ' · '.join(column_links) + '</p></details>') if columns else ""
-    total_controls = ''.join(
-        '<label>Calculate column ' + str(i) + ' <select name="total' + str(i) + '">' +
-        options([("", "None")] + [(c, c) for c in shown], chosen) + '</select></label> '
-        for i, chosen in enumerate((total1, total2, total3), 1))
+    def control_select(label, name, items, selected):
+        return ('<label>' + e(label) + ' <select name="' + e(name) +
+                '" style="max-width:100%">' + options(items, selected) +
+                '</select></label>')
+
+    def control_row(label, *controls):
+        return ('<tr><th scope="row" style="text-align:left;vertical-align:top;padding:.4rem .7rem;'
+                'border-bottom:1px solid #ddd;white-space:nowrap">' + e(label) +
+                '</th><td><div style="display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem">'
+                + ''.join(controls) + '</div></td></tr>')
+
+    total_controls = [
+        control_select("Column " + str(i), "total" + str(i),
+                       [("", "None")] + [(c, c) for c in shown], chosen)
+        for i, chosen in enumerate((total1, total2, total3), 1)]
     path_control = json_record_path_form(relative, record_path) if path.suffix.casefold() == ".json" else ""
     path_hidden = ('<input type="hidden" name="record_path" value="' + e(record_path) + '">'
                    if record_path else "")
@@ -765,46 +776,49 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     form = ('<form method="get" action="/view" accept-charset="utf-8">'
             '<input type="hidden" name="format" value="pandas">'
             '<input type="hidden" name="transpose" value="' + str(int(transpose)) + '">'
-            '<input type="hidden" name="path" value="' + e(relative) + '">' 
+            '<input type="hidden" name="path" value="' + e(relative) + '">'
             '<input type="hidden" name="hidden" value="' + e(hidden) + '">' + path_hidden + drill_hidden +
-            '<label>Filter text <input name="filter" maxlength="200" value="' + e(contains) + '"></label> '
-            '<label>Filter column <select name="column">' +
-            options([("", "All columns")] + [(c, c) for c in columns], column) + '</select></label> '
-            '<label>Sort column <select name="sort">' +
-            options([("", "Original row order")] + [(c, c) for c in columns], sort) + '</select></label> '
-            '<label>Sort as <select name="sort_type">' +
-            options([("text", "Text"), ("number", "Number")], sort_type) + '</select></label> '
-            '<label><input type="checkbox" name="desc" value="1"' +
-            (' checked' if descending else '') + '> Descending</label> '
-            '<label>Rows per page <select name="page_size">' +
-            options([(n, n) for n in PAGE_SIZES], page_size) + '</select></label> '
-            + '<label>Statistic <select name="stat">' +
-            options(list(STATISTICS.items()), stat) + '</select></label> ' +
-            total_controls + '<label>Group by <select name="group">' +
-            options([("", "None")] + [(c, c) for c in columns], group) + '</select></label> ' +
-            '<label>Grouping <select name="period">' +
-            options([("value", "Exact value"), ("month", "Month (ISO date)"),
-                     ("year", "Year (ISO date)")], period) + '</select></label> ' +
-            '<button type="submit">Apply</button> <a href="' + e(reset) + '">Reset</a>'
-            '<p><small>To count records by year or month, select a date column in Group by, choose the interval, and leave Calculate columns set to None. Records are counted automatically.</small></p></form>')
-    nav = '<p>' + (' '.join([link("First", page=1), link("Previous", page=page-1)]) if page > 1 else '') 
-    nav += ' Page ' + str(page) + ' of ' + str(pages) + ' '
-    nav += (' '.join([link("Next", page=page+1), link("Last", page=pages)]) if page < pages else '') + '</p>'
+            '<table class="dataframe-controls" aria-label="DataFrame options" style="width:100%;margin:.6rem 0;border:1px solid #ccc"><tbody>' +
+            control_row("Filter",
+                        '<label>Text <input name="filter" maxlength="200" value="' + e(contains) + '"></label>',
+                        control_select("Column", "column", [("", "All columns")] + [(c, c) for c in columns], column)) +
+            control_row("Sort",
+                        control_select("Column", "sort", [("", "Original row order")] + [(c, c) for c in columns], sort),
+                        control_select("Sort as", "sort_type", [("text", "Text"), ("number", "Number")], sort_type),
+                        '<label><input type="checkbox" name="desc" value="1"' +
+                        (' checked' if descending else '') + '> Descending</label>') +
+            control_row("Calculate",
+                        control_select("Statistic", "stat", list(STATISTICS.items()), stat),
+                        *total_controls) +
+            control_row("Grouping",
+                        control_select("Group by", "group", [("", "None")] + [(c, c) for c in columns], group),
+                        control_select("Interval", "period", [("value", "Exact value"), ("month", "Month (ISO date)"),
+                                                               ("year", "Year (ISO date)")], period)) +
+            control_row("Display",
+                        control_select("Rows per page", "page_size", [(n, n) for n in PAGE_SIZES], page_size),
+                        '<button type="submit">Apply</button>',
+                        '<a href="' + e(reset) + '">Reset</a>') +
+            '</tbody></table>'
+            '<details><summary><small>Grouping help</small></summary>'
+            '<p><small>To count records by year or month, select a date column in Group by, choose the interval, and leave Calculate columns set to None. Records are counted automatically.</small></p></details></form>')
+    nav = '<table class="dataframe-navigation" aria-label="DataFrame navigation" style="margin:.5rem 0;border:1px solid #ccc"><tbody>' + control_row("Page", (' · '.join([link("First", page=1), link("Previous", page=page-1)]) if page > 1 else '') 
+                , '<strong>Page ' + str(page) + ' of ' + str(pages) + '</strong>',
+                (' · '.join([link("Next", page=page+1), link("Last", page=pages)]) if page < pages else ''))
 
     def jump_form(name, label, upper, value, button):
         fields = ''.join('<input type="hidden" name="' + e(key) + '" value="' + e(val) + '">'
                          for key, val in params.items() if key != name)
-        return ('<form method="get" action="/view" accept-charset="utf-8" style="display:inline-block;margin:0 1em .5em 0">'
+        return ('<form method="get" action="/view" accept-charset="utf-8" style="display:inline-block;margin:0">'
                 + fields + '<label>' + e(label) + ' <input type="number" name="' + e(name) +
                 '" min="1" max="' + e(upper) + '" value="' + e(value) +
                 '" required style="width:7em"></label> <button type="submit">' +
                 e(button) + '</button></form>')
 
-    nav += '<div>' + jump_form("page", "Go to page", pages, page, "Go")
+    jumps = [jump_form("page", "Go to page", pages, page, "Go")]
     if source_count:
-        nav += jump_form("row", "Go to row (source number)", source_count,
-                         row_number if found_row else "", "Find row")
-    nav += '</div>'
+        jumps.append(jump_form("row", "Go to row (source number)", source_count,
+                               row_number if found_row else "", "Find row"))
+    nav += control_row("Jump", *jumps) + '</tbody></table>'
     if found_row:
         nav += ('<p>Located row ' + e(row_number) + ' on page ' + e(page) +
                 ' · <a href="#selected-row">Jump to highlighted row</a> · ' +
