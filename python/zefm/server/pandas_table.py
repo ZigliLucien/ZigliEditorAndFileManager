@@ -537,11 +537,13 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep", row_calc="", row_operation="both", row_missing="available", print_layout="", print_title="", label_start=1):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep", row_calc="", row_operation="both", row_missing="available", print_layout="", print_title="", label_start=1, label_x=0, label_y=0):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
     if print_layout not in ("", "table", "list", "avery5160") or len(print_title) > 200 or not 1 <= label_start <= 30:
         raise BrowserError("Invalid print options")
+    if any(type(v) is not int or not -5 <= v <= 5 for v in (label_x, label_y)):
+        raise BrowserError("Label offsets must be whole millimeters from -5 to 5")
     if print_layout and (export or detail):
         raise BrowserError("Print preview requires the DataFrame record view")
     if detail < 0 or (detail and export not in ("", "json")):
@@ -903,7 +905,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                     '.toolbar{margin:1rem auto;max-width:8.5in;padding:0 .5rem}'
                     '.label-sheet{position:relative;width:8.5in;height:11in;background:white;margin:1rem auto;box-shadow:0 0 4px #aaa}'
                     '.address-label{position:absolute;box-sizing:border-box;width:2.625in;height:1in;'
-                    'padding:.08in .09in;display:flex;align-items:center;white-space:pre-wrap;'
+                    'padding:.08in .09in;display:flex;align-items:center;white-space:pre-wrap;' +
+                    f'transform:translate({label_x}mm,{label_y}mm);' +
                     'font:10pt/12pt monospace;overflow-wrap:anywhere;outline:1px dashed #ccc}'
                     '@media print{body{background:white}.toolbar{display:none}'
                     '.label-sheet{margin:0;box-shadow:none;height:10.99in;break-after:page;page-break-after:always}'
@@ -913,7 +916,14 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                     '<p>US Letter, portrait, 100% scale (actual size), margins none, headers and footers off. '
                     'Print a plain-paper test and compare against your label sheet first. '
                     'Only visible columns are printed, in source column order. Starting position: ' +
-                    e(label_start) + ' (left to right, top to bottom).</p></div>' +
+                    e(label_start) + ' (left to right, top to bottom).</p>' +
+                    '<form method="get" action="/view">' +
+                    ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
+                            for k, v in dict(params, print_layout="avery5160", print_title=print_title, label_start=label_start).items()) +
+                    '<label>Horizontal offset (mm) <input type="number" name="label_x" min="-5" max="5" step="1" value="' + e(label_x) + '"></label> '
+                    '<label>Vertical offset (mm) <input type="number" name="label_y" min="-5" max="5" step="1" value="' + e(label_y) + '"></label> '
+                    '<button type="submit">Adjust alignment</button></form>'
+                    '<small>Positive moves right/down. Negative moves left/up. Start with zero.</small></div>' +
                     ''.join(sheets) + '</body></html>')
         if print_layout == "table":
             body = '<table><thead><tr>' + ''.join('<th>' + e(c) + '</th>' for c in shown) + '</tr></thead><tbody>'
