@@ -638,3 +638,46 @@ class PandasBrowserTests(unittest.TestCase):
         self.assertIn("Correct the calculation settings before exporting", result)
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, row_calc="A-B", export="json")
+
+    def test_print_selected_contact_records(self):
+        import json
+        import re
+        source = self.root / "contacts.json"
+        records = [{"Name": f"Contact {n:03}", "Address": f"{n} Main Street",
+                    "Private": f"PRIVATE-{n}", "Category": "family" if n % 2 else "business"}
+                   for n in range(1, 61)]
+        records[44]["Name"] = "<Recipient & friend>"
+        records[44]["Address"] = "45 Main Street\nJonesville, IN"
+        source.write_text(json.dumps(records), encoding="utf-8")
+        original = source.read_bytes()
+        result = dataframe_preview(self.files, source.name)
+        self.assertIn("Print preview", result)
+        revision = re.search(r'name="row_revision" value="([0-9a-f]{64})"', result).group(1)
+        opts = dict(row_revision=revision, keep_rows="13,21,45",
+                    hidden='["Private","Category"]', sort="Name", page_size=25)
+        result = dataframe_preview(self.files, source.name, print_layout="list",
+                                   print_title="Gift list & friends", **opts)
+        self.assertTrue(result.startswith("<!doctype html>"))
+        self.assertIn("<h1>Gift list &amp; friends</h1>", result)
+        self.assertEqual(result.count("<article>"), 3)
+        self.assertIn("&lt;Recipient &amp; friend&gt;", result)
+        self.assertIn("45 Main Street\nJonesville, IN", result)
+        self.assertNotIn("PRIVATE-", result)
+        self.assertNotIn("14 Main Street", result)
+        self.assertIn("@media print", result)
+        self.assertIn("Back to DataFrame", result)
+        result = dataframe_preview(self.files, source.name, print_layout="table",
+                                   hidden='["Private","Category"]', page_size=25, page=2)
+        self.assertIn("<p>60 records</p>", result)
+        self.assertIn("<thead><tr><th>Name</th><th>Address</th>", result)
+        self.assertEqual(result.count("<tr>"), 61)
+        self.assertNotIn("PRIVATE-", result)
+        result = dataframe_preview(self.files, source.name, print_layout="list",
+                                   group="Category", contains="family", column="Category",
+                                   hidden='["Private","Category"]')
+        self.assertEqual(result.count("<article>"), 30)
+        self.assertNotIn("<div>2 Main Street</div>", result)
+        self.assertEqual(source.read_bytes(), original)
+        source.write_text(json.dumps(records[:50]), encoding="utf-8")
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, print_layout="list", **opts)
