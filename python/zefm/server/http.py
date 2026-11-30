@@ -164,7 +164,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
 
         def _params(self, body: str, allow_columns=False) -> dict[str, str]:
             try:
-                args = parse_qs(body, encoding="utf-8", errors="strict", max_num_fields=124 if allow_columns else 24,
+                args = parse_qs(body, encoding="utf-8", errors="strict", max_num_fields=280 if allow_columns else 24,
                                 strict_parsing=bool(body), keep_blank_values=True)
             except (UnicodeError, ValueError) as exc:
                 raise BrowserError("Invalid request parameters") from exc
@@ -175,11 +175,21 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                 visible = args.pop("visible", [])
                 if len(visible) > 100 or len(set(visible)) != len(visible):
                     raise BrowserError("Invalid visible column selection")
+            picked = None
+            if (allow_columns and args.get("format") == ["pandas"]
+                    and args.get("choose_rows") == ["1"]):
+                if visible is not None:
+                    raise BrowserError("Choose either rows or columns")
+                picked = args.pop("picked", [])
+                if len(picked) > 250 or len(set(picked)) != len(picked):
+                    raise BrowserError("Invalid row selection")
             if any(len(values) != 1 for values in args.values()):
                 raise BrowserError("Duplicate parameters")
             result = {key: values[0] for key, values in args.items()}
             if visible is not None:
                 result["visible"] = json.dumps(visible, ensure_ascii=False)
+            if picked is not None:
+                result["picked"] = json.dumps(picked)
             return result
 
         def _render_listing(self, relative):
@@ -725,7 +735,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     )
                     self._send(200, page("Extract archive member", content))
                 elif parsed.path == "/view":
-                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible"}:
+                    if set(args) - {"path", "back", "chapter", "page", "format", "sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked"}:
                         raise BrowserError("Unexpected view parameters")
                     descriptor = handler_for(rel)
                     if descriptor["extension"] == ".ics":
@@ -757,6 +767,11 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                 if args.get("choose_columns") != "1" or "visible" not in args or export:
                                     raise BrowserError("Invalid column selection request")
                                 visible_columns = json.loads(args["visible"])
+                            picked_rows = None
+                            if "choose_rows" in args or "picked" in args:
+                                if args.get("choose_rows") != "1" or "picked" not in args or export or raw_detail:
+                                    raise BrowserError("Invalid row selection request")
+                                picked_rows = json.loads(args["picked"])
                             try:
                                 content = dataframe_preview(
                                     files, rel, sort=args.get("sort", ""),
@@ -771,7 +786,9 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                     record_path=args.get("record_path", ""), stat=args.get("stat", "sum"),
                                     group=args.get("group", ""), period=args.get("period", "value"),
                                     show_calculation_errors=True, drill=args.get("drill", ""),
-                                    detail=int(raw_detail or "0"), visible_columns=visible_columns)
+                                    detail=int(raw_detail or "0"), visible_columns=visible_columns,
+                                    hidden_rows=args.get("hidden_rows", ""), row_revision=args.get("row_revision", ""),
+                                    picked_rows=picked_rows)
                             except BrowserError as exc:
                                 if export or descriptor["extension"] != ".json" or exc.status not in (400, 415):
                                     raise
@@ -794,7 +811,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                            extra={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
                                 return
                         else:
-                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible"}:
+                            if set(args) & {"sort", "desc", "filter", "column", "sort_type", "page_size", "export", "total1", "total2", "total3", "transpose", "hidden", "row", "record_path", "stat", "group", "period", "drill", "detail", "choose_columns", "visible", "hidden_rows", "row_revision", "choose_rows", "picked"}:
                                 raise BrowserError("DataFrame options require pandas format")
                             try:
                                 content = csv_preview(files, rel, table_format)
