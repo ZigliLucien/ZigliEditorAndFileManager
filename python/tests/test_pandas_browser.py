@@ -484,3 +484,29 @@ class PandasBrowserTests(unittest.TestCase):
         self.assertEqual(record, records[0])
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, detail=2, **opts)
+
+    def test_controls_grouped_in_table_rows(self):
+        import re
+        result = dataframe_preview(self.files, self.source.name, sort="Value",
+                                   sort_type="number", descending=True,
+                                   total1="Value", group="Name", stat="mean")
+        controls = result.split('class="dataframe-controls"', 1)[1].split("</table>", 1)[0]
+        rows = re.findall(r"<tr>.*?</tr>", controls, re.S)
+        self.assertEqual(len(rows), 5)
+        for row, names in zip(rows, [
+            ("filter", "column"),
+            ("sort", "sort_type", "desc"),
+            ("stat", "total1", "total2", "total3"),
+            ("group", "period"),
+            ("page_size",),
+        ]):
+            for name in names:
+                self.assertIn('name="' + name + '"', row)
+        self.assertIn('type="submit">Apply</button>', rows[-1])
+        self.assertIn("Grouping help", result)
+        navigation = result.split('class="dataframe-navigation"', 1)[1].split("</table>", 1)[0]
+        rows = re.findall(r"<tr>.*?</tr>", navigation, re.S)
+        self.assertEqual(len(rows), 2)
+        self.assertIn("Page 1 of 1", rows[0])
+        self.assertIn('name="row"', rows[1])
+        self.assertIn('name="page"', rows[1])
