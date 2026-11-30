@@ -492,11 +492,12 @@ class PandasBrowserTests(unittest.TestCase):
                                    total1="Value", group="Name", stat="mean")
         controls = result.split('class="dataframe-controls"', 1)[1].split("</table>", 1)[0]
         rows = re.findall(r"<tr>.*?</tr>", controls, re.S)
-        self.assertEqual(len(rows), 5)
+        self.assertEqual(len(rows), 6)
         for row, names in zip(rows, [
             ("filter", "column"),
             ("sort", "sort_type", "desc"),
             ("stat", "total1", "total2", "total3"),
+            ("row_calc", "row_operation", "row_missing"),
             ("group", "period"),
             ("page_size",),
         ]):
@@ -605,3 +606,35 @@ class PandasBrowserTests(unittest.TestCase):
                                    selection_rows="99", keep_rows="13,21,45")
         self.assertIn("Unknown selection: 99", result)
         self.assertIn("3 matching rows of 50", result)
+
+    def test_horizontal_calculations_and_missing_values(self):
+        import json
+        source = self.root / "grades.json"
+        records = [{"Name": "A", "Exam 1": 80, "Exam 2": 90, "Final": 100},
+                   {"Name": "B", "Exam 1": 88, "Exam 2": 92, "Final": None},
+                   {"Name": "C", "Exam 1": None, "Exam 2": None, "Final": None}]
+        source.write_text(json.dumps(records), encoding="utf-8")
+        original = source.read_bytes()
+        result = dataframe_preview(self.files, source.name, row_calc="B-D")
+        self.assertIn("<th>Row total</th>", result)
+        self.assertIn("<th>Row mean</th>", result)
+        result = json.loads(dataframe_preview(self.files, source.name,
+                                             row_calc="B-D", export="json"))
+        self.assertEqual([(r["Row total"], r["Row mean"]) for r in result],
+                         [("270", "90"), ("180", "90"), (None, None)])
+        result = json.loads(dataframe_preview(self.files, source.name, row_calc="B-D",
+                                             row_missing="complete", row_operation="mean",
+                                             export="json"))
+        self.assertEqual([r["Row mean"] for r in result], ["90", None, None])
+        self.assertNotIn("Row total", result[0])
+        result = json.loads(dataframe_preview(self.files, source.name, row_calc="B,D",
+                                             hidden='["Exam 1","Exam 2","Final"]',
+                                             contains="A", column="Name", export="json"))
+        self.assertEqual(result, [{"Name": "A", "Row total": "180", "Row mean": "90"}])
+        self.assertEqual(source.read_bytes(), original)
+        result = dataframe_preview(self.files, source.name, row_calc="A-B",
+                                   show_calculation_errors=True)
+        self.assertIn("nonnumeric value in Name at source row 1", result)
+        self.assertIn("Correct the calculation settings before exporting", result)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, row_calc="A-B", export="json")
