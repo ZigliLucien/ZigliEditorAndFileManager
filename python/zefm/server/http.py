@@ -46,6 +46,7 @@ from .image_preview import image_preview
 from .text_preview import preview_text
 from .delimited_preview import csv_preview
 from .pandas_table import dataframe_preview, DATAFRAME_EXTENSIONS, JSON_EXTENSIONS, json_record_path_form
+from .json_database import create_database, new_database_page, database_page, save_database_row
 from .content_search import search_text
 from .structured_preview import transformed_document
 from .document_build import markdown_html, checked_source, build_pdf
@@ -86,6 +87,7 @@ def note_version(record) -> str:
 
 def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, open_in_editor=None, file_in_use=None, file_saved=None, calendar_path=None):
     note_lock=threading.RLock()
+    database_lock = threading.RLock()
     diary = CalendarDiary(calendar_path)
     rename_manager = RenameManager(files, notes_path, file_in_use)
     trash_manager = TrashManager(files, rename_manager)
@@ -417,6 +419,18 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     else:
                         content = entry_delete_page(diary, day, index, token)
                         self._send(200, page("Delete diary entry", content))
+                elif parsed.path == "/new-database":
+                    if set(args) - {"path"}:
+                        raise BrowserError("Unexpected database creation parameters")
+                    directory, _ = files.list_directory(rel)
+                    self._send(200, page("New JSON database", new_database_page(files.relative(directory), token)))
+                elif parsed.path == "/database":
+                    if set(args) - {"path", "page"}:
+                        raise BrowserError("Unexpected database parameters")
+                    raw = args.get("page", "1")
+                    if not raw.isascii() or not raw.isdigit() or len(raw) > 4 or int(raw) < 1:
+                        raise BrowserError("Invalid database page")
+                    self._send(200, page(rel, database_page(files, rel, token, int(raw))))
                 elif parsed.path == "/new-file":
                     if set(args) - {"path", "back"}:
                         raise BrowserError("Unexpected new-file parameters")
@@ -427,6 +441,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     form = (
                         f'<p><a href="{back}">← Back to directory</a></p>'
                         f'<h2>New file in: {escape(directory_relative)}</h2>'
+                        f'<p><a href="{escape(link("/new-database", directory_relative), quote=True)}">New JSON database (spreadsheet-style)</a></p>'
                         '<p>Creates an empty file only if its name does not exist. '
                         'You can edit the new file afterward.</p>'
                         '<form action="/new-file" method="post" accept-charset="utf-8">'
@@ -1147,6 +1162,35 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                         return
                     self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
                                "application/json; charset=utf-8")
+                elif route == "/new-database":
+                    if set(args) != {"csrf", "path", "name", "fields", "numeric", "names", "blanks"}:
+                        raise BrowserError("Unexpected database creation fields")
+                    blanks = args["blanks"]
+                    if not blanks.isascii() or not blanks.isdigit() or len(blanks) > 4:
+                        raise BrowserError("Invalid number of blank rows")
+                    with database_lock:
+                        relative = create_database(files, args["path"], args["name"], args["fields"],
+                                                   args["numeric"], args["names"], int(blanks))
+                    self._send(303, b"", extra={"Location": "/database?" + urlencode({"path": relative})})
+                elif route == "/database":
+                    if not {"csrf", "path", "digest", "row"} <= set(args):
+                        raise BrowserError("Missing database save fields")
+                    values = {k[1:]: v for k, v in args.items() if k.startswith("v") and k[1:].isdigit()}
+                    if set(args) != {"csrf", "path", "digest", "row"} | {"v" + k for k in values}:
+                        raise BrowserError("Unexpected database save fields")
+                    raw = args["row"]
+                    if not raw.isascii() or not raw.isdigit() or len(raw) > 4:
+                        raise BrowserError("Invalid database row")
+                    with database_lock:
+                        saved_row = save_database_row(files, args["path"], args["digest"], int(raw),
+                                                       values, file_in_use)
+                    if file_saved is not None:
+                        try:
+                            file_saved(str(files.resolve(args["path"])))
+                        except Exception:
+                            pass
+                    self._send(303, b"", extra={"Location": "/database?" + urlencode({
+                        "path": args["path"], "page": (saved_row - 1) // 25 + 1})})
                 elif route=="/new-file":
                     if (set(args) - {"csrf", "path", "name", "back"}
                             or not {"csrf", "path", "name"} <= set(args)):
