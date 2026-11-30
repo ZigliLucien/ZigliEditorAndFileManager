@@ -401,6 +401,37 @@ def _column_statistics(frame, selected, stat="sum"):
     return results
 
 
+def _row_statistics(frame, selected, operation, missing):
+    """Calculate across explicit source columns, without changing the frame."""
+    results = {}
+    for row in frame[selected].itertuples(index=True, name=None):
+        index, values = row[0], row[1:]
+        numbers = []
+        with localcontext() as ctx:
+            ctx.prec = 512
+            for column, value in zip(selected, values):
+                if value is None or (isinstance(value, str) and not value.strip()):
+                    continue
+                raw = _display(value).strip()
+                if (len(raw) > 100 or not re.fullmatch(
+                        r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,3})?", raw)):
+                    raise BrowserError(f"Row calculation: nonnumeric value in {column} at source row {index + 1}")
+                number = Decimal(raw)
+                if not number.is_finite() or abs(number.as_tuple().exponent) > 200 or abs(number.adjusted()) > 200:
+                    raise BrowserError(f"Row calculation: number out of range in {column} at source row {index + 1}")
+                numbers.append(number)
+            if not numbers or (missing == "complete" and len(numbers) != len(selected)):
+                results[index] = [None] * (2 if operation == "both" else 1)
+                continue
+            total = sum(numbers, Decimal(0))
+            with localcontext() as rounded:
+                rounded.prec = 16
+                mean = (total / len(numbers)).normalize()
+            values = {"sum": format(total, "f"), "mean": format(mean, "f")}
+            results[index] = [values[k] for k in (("sum", "mean") if operation == "both" else (operation,))]
+    return results
+
+
 def _column_totals(frame, selected):
     return _column_statistics(frame, selected, "sum")
 
@@ -506,13 +537,17 @@ def _transpose_frame(frame, pd):
 
 
 def dataframe_preview(files, relative, sort="", descending=False, contains="",
-                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep"):
+                      column="", sort_type="text", page=1, page_size=50, export="", total1="", total2="", total3="", transpose=False, hidden="", row_number=0, record_path="", stat="sum", group="", period="value", show_calculation_errors=False, drill="", detail=0, visible_columns=None, hidden_rows="", row_revision="", picked_rows=None, keep_rows="", selection_columns="", selection_rows="", selection_mode="keep", row_calc="", row_operation="both", row_missing="available"):
     if export not in ("", "json", "jsonl", "markdown", "csv", "html", "bib"):
         raise BrowserError("Unknown DataFrame export format")
     if detail < 0 or (detail and export not in ("", "json")):
         raise BrowserError("Invalid record detail options")
+    if row_operation not in ("sum", "mean", "both") or row_missing not in ("available", "complete"):
+        raise BrowserError("Invalid row calculation settings")
     if stat not in STATISTICS or period not in ("value", "month", "year"):
         raise BrowserError("Unknown statistical operation or grouping period")
+    if row_calc.strip() and export == "bib":
+        raise BrowserError("Row calculations cannot be exported as BibTeX")
     if group and export == "bib":
         raise BrowserError("Grouped statistics cannot be exported as BibTeX")
     path = files.resolve(relative)
@@ -707,6 +742,23 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             raise
         calculation_error = str(exc)
         totals = {}
+    row_results = {}
+    row_labels = []
+    row_calc_error = ""
+    if row_calc.strip() and not calculation_error and not detail and not (export and group and not drill):
+        try:
+            indices = _selection_list(row_calc, {letter: i for i, letter in enumerate(letters.values())}, len(columns))
+            inputs = [c for i, c in enumerate(columns) if i in indices]
+            row_results = _row_statistics(frame, inputs, row_operation, row_missing)
+            for label in (("Row total", "Row mean") if row_operation == "both" else
+                          ("Row total",) if row_operation == "sum" else ("Row mean",)):
+                while label in columns or label in row_labels:
+                    label += "_"
+                row_labels.append(label)
+        except (ValueError, BrowserError) as exc:
+            if export or not show_calculation_errors:
+                raise BrowserError(str(exc)) from exc
+            row_calc_error = str(exc)
     if detail:
         if detail - 1 not in frame.index:
             raise BrowserError("Record is not in the current filtered view", 404)
@@ -722,8 +774,10 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         shown = list(frame.columns)
         totals = {}
     if export:
-        frame = frame[shown]
-        columns = shown
+        frame = frame[shown].copy() if row_labels else frame[shown]
+        for j, label in enumerate(row_labels):
+            frame[label] = pd.Series([row_results[i][j] for i in frame.index], index=frame.index, dtype=object)
+        columns = shown + row_labels
         if totals:
             # A dedicated, collision-safe label column distinguishes the
             # derived summary row from actual source records.
@@ -788,6 +842,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     if record_path:
         params["record_path"] = record_path
     params.update(stat=stat, group=group, period=period)
+    if row_calc.strip():
+        params.update(row_calc=row_calc, row_operation=row_operation, row_missing=row_missing)
     if drill:
         params["drill"] = drill
     if excluded or included:
@@ -843,6 +899,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     for c in shown:
         arrow = (' ↓' if descending else ' ↑') if c == sort else ''
         headings.append('<th><small>' + e(letters[c]) + '</small><br>' + link(c + arrow, sort=c, desc=int(not descending) if c == sort else 0, page=1) + '</th>')
+    headings += ['<th>' + e(label) + '</th>' for label in row_labels]
     rows = ['<tr><th>Row (open)</th>' + ''.join(headings) + '</tr>']
     for values in visible.itertuples(index=True, name=None):
         record = dict(zip(columns, values[1:]))
@@ -852,9 +909,10 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         rows.append(tag + '<th><label><input type="checkbox" form="hide-rows-form" name="picked" value="' +
                     e(number) + '" aria-label="Select source row ' + e(number) + '"></label> ' +
                     link(str(number), detail=int(number)) + '</th>' +
-                    ''.join('<td>' + _preview_cell(c, record[c], record if is_bib else None) + '</td>' for c in shown) + '</tr>')
+                    ''.join('<td>' + _preview_cell(c, record[c], record if is_bib else None) + '</td>' for c in shown) +
+                    ''.join('<td>' + e(_display(v)) + '</td>' for v in row_results.get(values[0], [])) + '</tr>')
     if totals:
-        rows.append('<tr><th>' + e(summary_label) + '</th>' + ''.join('<td><strong>' + e(totals.get(c, "")) + '</strong></td>' for c in shown) + '</tr>')
+        rows.append('<tr><th>' + e(summary_label) + '</th>' + ''.join('<td><strong>' + e(totals.get(c, "")) + '</strong></td>' for c in shown) + '<td></td>' * len(row_labels) + '</tr>')
     back = '/view?' + urlencode({"path": relative} if is_json or is_bib else {"path": relative, "format": "html"})
     parent = str(PurePosixPath(relative).parent)
     directory = '/listing?' + urlencode({"path": "" if parent == "." else parent})
@@ -862,7 +920,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
                                   "record_path": record_path})
     orientation = "" if is_bib else (" · " + link(
         "Normal view" if transpose else "Transpose", transpose=int(not transpose),
-        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value", drill="", hidden_rows="", keep_rows="", row_revision=""))
+        sort="", desc=0, filter="", column="", total1="", total2="", total3="", hidden="", page=1, group="", period="value", drill="", hidden_rows="", keep_rows="", row_revision="", row_calc="", row_operation="both", row_missing="available"))
     column_controls = ""
     if columns:
         # A separate GET form changes visibility without resetting filters,
@@ -924,6 +982,10 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
             control_row("Calculate",
                         control_select("Statistic", "stat", list(STATISTICS.items()), stat),
                         *total_controls) +
+            control_row("Across rows",
+                        '<label>Columns <input name="row_calc" size="16" maxlength="4000" placeholder="B-D" value="' + e(row_calc) + '"></label>',
+                        control_select("Calculate", "row_operation", [("both", "Total and mean"), ("sum", "Total"), ("mean", "Mean")], row_operation),
+                        control_select("Blanks", "row_missing", [("available", "Ignore blanks"), ("complete", "Require all values")], row_missing)) +
             control_row("Grouping",
                         control_select("Group by", "group", [("", "None")] + [(c, c) for c in columns], group),
                         control_select("Interval", "period", [("value", "Exact value"), ("month", "Month (ISO date)"),
@@ -1002,8 +1064,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     exports = '<p>' + export_label + ' · '.join(
         link(label, export=kind) for kind, label in (
             ("json", "JSON"), ("jsonl", "JSONL"), ("markdown", "Markdown"),
-            ("csv", "CSV"), ("html", "HTML")) + ((("bib", "BibTeX"),) if is_bib and not selected and not omitted and not group else ())) + '</p>'
-    if calculation_error:
+            ("csv", "CSV"), ("html", "HTML")) + ((("bib", "BibTeX"),) if is_bib and not selected and not omitted and not group and not row_calc.strip() else ())) + '</p>'
+    if calculation_error or row_calc_error:
         exports = '<p>Correct the calculation settings before exporting.</p>'
     row_fields = ''.join('<input type="hidden" name="' + e(k) + '" value="' + e(v) + '">'
                          for k, v in dict(params, row_revision=revision).items())
@@ -1033,6 +1095,10 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     warning = ('<p role="status">' + e(row_notice) + '</p>') if row_notice else ""
     if selection_notice:
         warning += '<p role="alert">' + e(selection_notice) + '</p>'
+    if row_calc_error:
+        warning += '<p role="alert"><strong>Row calculation:</strong> ' + e(row_calc_error) + '</p>'
+    if row_labels:
+        warning += '<p><small>Calculated columns: ' + e(row_calc) + ' · ' + ('Blank cells omitted from totals and means' if row_missing == "available" else 'Results blank until all selected cells have values') + '. Derived values included in record exports, not saved to source.</small></p>'
     if unresolved:
         warning += ('<p><strong>Unresolved BibTeX strings:</strong> ' +
                    e(", ".join(unresolved[:20])) +
