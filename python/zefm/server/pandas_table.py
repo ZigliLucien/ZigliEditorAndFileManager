@@ -1012,7 +1012,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     row_controls = ('<form id="hide-rows-form" method="get" action="/view" accept-charset="utf-8">' +
                     row_fields + '<input type="hidden" name="choose_rows" value="1">' +
                     '<p><button type="submit">Hide selected rows</button> · ' +
-                    (link("Restore all hidden rows", hidden_rows="", row_revision="", page=1) + ' · '
+                    (link("Restore all hidden rows", hidden_rows="", row_revision=revision if included else "", page=1) + ' · '
                      if excluded else '') +
                     '<small>Check boxes beside row numbers. Source file is unchanged.</small></p></form>')
     if included:
