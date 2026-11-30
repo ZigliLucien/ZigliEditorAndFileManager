@@ -92,11 +92,19 @@ def _read_json_records(path, pd, limit, record_path=""):
     def decode(line):
         return json.loads(line, parse_constant=invalid_constant)
     index_field = None
+    schema_columns = []
+    managed_database = False
     if path.suffix.casefold() == ".json":
         data = decode(path.read_text(encoding="utf-8-sig"))
         if record_path:
             data = _select_json_records(data, record_path)
         if isinstance(data, dict) and "schema" in data and "data" in data:
+            schema = data["schema"]
+            if not record_path and isinstance(schema, dict) and schema.get("zefm_table") == 1:
+                fields = schema.get("fields")
+                if isinstance(fields, list) and all(isinstance(f, dict) and isinstance(f.get("name"), str) for f in fields):
+                    schema_columns = list(dict.fromkeys(f["name"] for f in fields))
+                    managed_database = bool(schema_columns)
             data = data["data"]
         if isinstance(data, dict) and all(isinstance(v, dict) for v in data.values()):
             # Interpret object-of-objects as pandas orient="index".
@@ -126,13 +134,15 @@ def _read_json_records(path, pd, limit, record_path=""):
                     break
     if any(not isinstance(record, dict) for record in records):
         raise ValueError("Every record must be a JSON object")
-    columns = list(dict.fromkeys(key for record in records for key in record))
+    columns = list(dict.fromkeys(schema_columns + [key for record in records for key in record]))
     if len(columns) > MAX_CSV_COLUMNS:
         raise ValueError("Too many columns")
     _check_shape(len(records), len(columns))
     # Object dtype avoids converting integer identifiers or nulls to floats.
     frame = pd.DataFrame([[record.get(key) for key in columns] for record in records],
                          columns=columns, dtype=object)
+    if managed_database:
+        frame.attrs["zefm_managed_database"] = True
     if index_field is not None:
         frame.attrs["zefm_index_field"] = index_field
     return frame
@@ -539,6 +549,7 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
         raise BrowserError("Invalid data table: " + str(exc), 415) from exc
     if _signature(path) != signature:
         raise BrowserError("Data file changed while reading; retry", 409)
+    managed_database = frame.attrs.get("zefm_managed_database", False)
     if transpose:
         frame = _transpose_frame(frame, pd)
     source_count = len(frame)
@@ -1033,7 +1044,8 @@ def dataframe_preview(files, relative, sort="", descending=False, contains="",
     return ('<h2>' + e(path.name) + ' — pandas DataFrame</h2>'
             '<p><a href="' + e(directory) + '">Return to source directory</a> · '
             '<a href="' + e(back) + '">Standard source view</a>'
-            + orientation + ' · Read-only, original string identifiers preserved</p>'
+            + orientation + (' · <a href="' + e("/database?" + urlencode({"path": relative})) + '">Edit JSON database</a>' if managed_database else "")
+            + ' · Read-only, original string identifiers preserved</p>'
             + warning + path_control + form + selection_controls + column_controls + grouped_html + drill_html + exports + '<p>' + e(summary) + '</p>' + nav
             + row_controls + '<div style="overflow-x:auto"><table border="1" cellspacing="0" cellpadding="4">'
             + ''.join(rows) + '</table></div>' + nav)
