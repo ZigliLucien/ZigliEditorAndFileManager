@@ -681,3 +681,27 @@ class PandasBrowserTests(unittest.TestCase):
         source.write_text(json.dumps(records[:50]), encoding="utf-8")
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, print_layout="list", **opts)
+
+    def test_avery_address_labels_and_partial_sheets(self):
+        import json
+        source = self.root / "mailing.json"
+        records = [{"Name": f"Contact {n:02}", "Address": f"{n} Main Street\nJonesville, IN",
+                    "Notes": "Private note"} for n in range(1, 32)]
+        source.write_text(json.dumps(records), encoding="utf-8")
+        original = source.read_bytes()
+        result = dataframe_preview(self.files, source.name, print_layout="avery5160",
+                                   label_start=7, hidden='["Notes"]')
+        self.assertEqual(result.count('<section class="label-sheet">'), 2)
+        self.assertEqual(result.count('class="address-label"'), 37)
+        self.assertIn('left:0.1875in;top:2.5in">Contact 01', result)
+        self.assertIn('left:2.9375in;top:2.5in">Contact 02', result)
+        self.assertIn('left:0.1875in;top:0.5in">Contact 25', result)
+        self.assertNotIn("Private note", result)
+        self.assertIn("size:letter portrait;margin:0", result)
+        self.assertIn("width:2.625in;height:1in", result)
+        self.assertEqual(source.read_bytes(), original)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, print_layout="avery5160", label_start=31)
+        source.write_text(json.dumps([{"Name": "X", "Address": "line\n" * 6}]), encoding="utf-8")
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, print_layout="avery5160")
