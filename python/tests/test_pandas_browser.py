@@ -510,3 +510,28 @@ class PandasBrowserTests(unittest.TestCase):
         self.assertIn("Page 1 of 1", rows[0])
         self.assertIn('name="row"', rows[1])
         self.assertIn('name="page"', rows[1])
+
+    def test_checkbox_column_selection(self):
+        import json
+        source = self.root / "weather.json"
+        records = [{"temperature": 48, "windSpeed": "18 mph", "name": "A"},
+                   {"temperature": 46, "windSpeed": "21 mph", "name": "B"}]
+        source.write_text(json.dumps({"properties": {"periods": records}}), encoding="utf-8")
+        opts = dict(record_path=".properties.periods", group="name",
+                    sort="temperature", sort_type="number", total1="temperature")
+        result = dataframe_preview(self.files, source.name, visible_columns=["windSpeed", "name"], **opts)
+        self.assertIn("Columns (2 of 3 visible)", result)
+        self.assertIn('name="visible" value="windSpeed" checked', result)
+        self.assertIn('name="visible" value="temperature">', result)
+        self.assertIn('name="total1" value=""', result)
+        self.assertIn('value=".properties.periods"', result)
+        self.assertIn("Apply columns", result)
+        self.assertIn("Show all columns", result)
+        self.assertIn("2 groups across 2 matching records", result)
+        result = dataframe_preview(self.files, source.name, visible_columns=[],
+                                   hidden='["temperature"]', record_path=".properties.periods")
+        self.assertIn("Previous selection retained", result)
+        self.assertIn("Columns (2 of 3 visible)", result)
+        with self.assertRaises(BrowserError):
+            dataframe_preview(self.files, source.name, visible_columns=["missing"],
+                              record_path=".properties.periods")
