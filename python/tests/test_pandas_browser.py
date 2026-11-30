@@ -571,3 +571,37 @@ class PandasBrowserTests(unittest.TestCase):
         with self.assertRaises(BrowserError):
             dataframe_preview(self.files, source.name, hidden_rows="2",
                               row_revision=revision, export="json", **opts)
+
+    def test_spreadsheet_style_row_and_column_selection(self):
+        import json
+        import re
+        source = self.root / "matrix.json"
+        records = [{c: f"{c}{n}" for c in "ABCDEFG"} for n in range(1, 51)]
+        source.write_text(json.dumps(records), encoding="utf-8")
+        result = dataframe_preview(self.files, source.name)
+        revision = re.search(r'name="row_revision" value="([0-9a-f]{64})"', result).group(1)
+        result = dataframe_preview(self.files, source.name, row_revision=revision,
+                                   selection_columns="A,D,G", selection_rows="13,21,45")
+        self.assertIn("3 matching rows of 50", result)
+        self.assertIn("Columns (3 of 7 visible)", result)
+        self.assertIn("<td>A13</td>", result)
+        self.assertIn("<td>G45</td>", result)
+        self.assertNotIn("<td>B13</td>", result)
+        self.assertNotIn("<td>A14</td>", result)
+        data = json.loads(dataframe_preview(self.files, source.name, row_revision=revision,
+                                           keep_rows="13,21,45", hidden='["B","C","E","F"]',
+                                           export="json"))
+        self.assertEqual(data, [{c: records[n-1][c] for c in "ADG"} for n in (13, 21, 45)])
+        result = dataframe_preview(self.files, source.name, row_revision=revision,
+                                   selection_rows="14,16,18", selection_mode="hide",
+                                   keep_rows="13,21,45")
+        self.assertIn("47 matching rows of 50", result)
+        self.assertIn("3 manually hidden", result)
+        result = dataframe_preview(self.files, source.name, row_revision=revision,
+                                   selection_columns="a-c,g", selection_rows="13-21,45")
+        self.assertIn("10 matching rows of 50", result)
+        self.assertIn("Columns (4 of 7 visible)", result)
+        result = dataframe_preview(self.files, source.name, row_revision=revision,
+                                   selection_rows="99", keep_rows="13,21,45")
+        self.assertIn("Unknown selection: 99", result)
+        self.assertIn("3 matching rows of 50", result)
