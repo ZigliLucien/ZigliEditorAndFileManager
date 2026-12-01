@@ -46,7 +46,7 @@ from .image_preview import image_preview
 from .text_preview import preview_text
 from .delimited_preview import csv_preview
 from .pandas_table import dataframe_preview, DATAFRAME_EXTENSIONS, JSON_EXTENSIONS, json_record_path_form
-from .json_database import create_database, new_database_page, database_page, save_database_row, add_database_field
+from .json_database import create_database, new_database_page, database_page, save_database_row, add_database_field, import_database
 from .content_search import search_text
 from .structured_preview import transformed_document
 from .document_build import markdown_html, checked_source, build_pdf
@@ -1177,6 +1177,16 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     self._send(200, json.dumps(result, ensure_ascii=False).encode("utf-8"),
                                "application/json; charset=utf-8")
                 elif route == "/new-database":
+                    if args.get("action") == "import":
+                        if set(args) != {"csrf", "path", "action", "name", "source", "records",
+                                         "import_format", "header", "fields", "numeric"}:
+                            raise BrowserError("Unexpected database import fields")
+                        with database_lock:
+                            relative = import_database(files, args["path"], args["name"], args["source"],
+                                                       args["records"], args["import_format"], args["header"],
+                                                       args["fields"], args["numeric"])
+                        self._send(303, b"", extra={"Location": "/database?" + urlencode({"path": relative})})
+                        return
                     if set(args) != {"csrf", "path", "name", "fields", "numeric", "names", "blanks"}:
                         raise BrowserError("Unexpected database creation fields")
                     blanks = args["blanks"]
