@@ -46,7 +46,7 @@ from .image_preview import image_preview
 from .text_preview import preview_text
 from .delimited_preview import csv_preview
 from .pandas_table import dataframe_preview, DATAFRAME_EXTENSIONS, JSON_EXTENSIONS, json_record_path_form
-from .json_database import create_database, new_database_page, database_page, save_database_row, add_database_field, import_database
+from .json_database import create_database, new_database_page, database_page, save_database_row, add_database_field, import_database, delete_preview, delete_database_rows
 from .content_search import search_text
 from .structured_preview import transformed_document
 from .document_build import markdown_html, checked_source, build_pdf
@@ -1197,6 +1197,29 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                                    args["numeric"], args["names"], int(blanks))
                     self._send(303, b"", extra={"Location": "/database?" + urlencode({"path": relative})})
                 elif route == "/database":
+                    if args.get("action") == "preview_delete":
+                        if set(args) != {"csrf", "path", "digest", "action", "rows"}:
+                            raise BrowserError("Unexpected deletion preview parameters")
+                        with database_lock:
+                            content = delete_preview(files, args["path"], args["digest"], args["rows"], token)
+                        self._send(200, page("Review database deletion", content))
+                        return
+                    if args.get("action") == "delete_rows":
+                        if set(args) != {"csrf", "path", "digest", "action", "rows", "confirm"} or args["confirm"] != "yes":
+                            raise BrowserError("Explicit confirmation is required")
+                        with database_lock:
+                            count, backup = delete_database_rows(files, args["path"], args["digest"],
+                                                                 args["rows"], file_in_use)
+                        if file_saved is not None:
+                            try:
+                                file_saved(str(files.resolve(args["path"])))
+                            except Exception:
+                                pass
+                        self._send(200, page("Records deleted",
+                            f"<h2>{count} records deleted</h2>"
+                            f"<p>Backup: {escape(backup)}</p>"
+                            f'<p><a href="{escape(link("/database", args["path"]), quote=True)}">Return to database</a></p>'))
+                        return
                     if args.get("action") == "add_field":
                         if set(args) != {"csrf", "path", "digest", "action", "field", "kind"}:
                             raise BrowserError("Unexpected add-field parameters")
