@@ -268,6 +268,73 @@ def add_database_field(files, relative, digest, name, kind, file_in_use=None):
     files.save_text(relative, content, digest)
 
 
+def _delete_selection(expression, count):
+    """Parse one-based row numbers and inclusive ranges, with no guessing."""
+    if not isinstance(expression, str) or len(expression) > 6000:
+        raise BrowserError("Invalid row list")
+    selected = set()
+    for token in re.split(r"[,\s]+", expression.strip()):
+        if not token:
+            continue
+        if not re.fullmatch(r"[1-9][0-9]{0,3}(?:-[1-9][0-9]{0,3})?", token):
+            raise BrowserError("Invalid row number or range: " + token)
+        ends = token.split("-")
+        first, last = int(ends[0]), int(ends[-1])
+        if not 1 <= first <= last <= count:
+            raise BrowserError("Row selection outside the database: " + token)
+        selected.update(range(first, last + 1))
+    if not selected:
+        raise BrowserError("Enter at least one row number to delete")
+    return sorted(selected)
+
+
+def delete_database_rows(files, relative, digest, expression, file_in_use=None):
+    """Permanently remove explicitly selected records after confirmation."""
+    path = files.resolve(relative)
+    if file_in_use is not None and file_in_use(path):
+        raise BrowserError("Close this file in the desktop editor before changing the database", 409)
+    data, original, current = read_database(files, relative)
+    if current != digest:
+        raise BrowserError("Database changed since opening; review the selection again", 409)
+    selected = _delete_selection(expression, len(data["data"]))
+    excluded = set(selected)
+    data["data"] = [record for i, record in enumerate(data["data"], 1) if i not in excluded]
+    content = _encode(data)
+    backup = path.with_name(path.name + ".backup-" + uuid.uuid4().hex[:12] + ".bak")
+    _new_file(backup, original)
+    files.save_text(relative, content, digest)
+    return len(selected), files.relative(backup)
+
+
+def delete_preview(files, relative, digest, expression, token):
+    """Display the actual records affected before accepting a destructive POST."""
+    data, _, current = read_database(files, relative)
+    if current != digest:
+        raise BrowserError("Database changed since opening; review the selection again", 409)
+    fields, rows = data["schema"]["fields"], data["data"]
+    selected = _delete_selection(expression, len(rows))
+    headings = '<tr><th>Source row</th>' + ''.join('<th>' + _e(f["name"]) + '</th>' for f in fields) + '</tr>'
+    table = []
+    for i in selected:
+        cells = ''.join('<td style="white-space:pre-wrap;overflow-wrap:anywhere">' +
+                        _e("" if rows[i - 1][f["name"]] is None else rows[i - 1][f["name"]]) +
+                        '</td>' for f in fields)
+        table.append('<tr><th>' + str(i) + '</th>' + cells + '</tr>')
+    return ('<h2>Confirm deletion — ' + _e(relative) + '</h2>'
+            '<p><strong>' + str(len(selected)) + ' of ' + str(len(rows)) +
+            ' records will be removed permanently from the database.</strong> '
+            'A backup of the original file will be created before deletion.</p>' +
+            ('<p>All records are selected. The empty database will retain its field definitions.</p>'
+             if len(selected) == len(rows) else '') +
+            '<div style="overflow-x:auto"><table border="1" cellpadding="4">' +
+            headings + ''.join(table) + '</table></div>'
+            '<form method="post" action="/database">' +
+            _hidden("csrf", token) + _hidden("path", relative) + _hidden("digest", digest) +
+            _hidden("action", "delete_rows") + _hidden("rows", ",".join(map(str, selected))) +
+            '<p><button type="submit" name="confirm" value="yes">Confirm permanent deletion</button> '
+            '<a href="' + _url("/database", path=relative) + '">Cancel</a></p></form>')
+
+
 def _e(value):
     return escape(str(value), quote=True)
 
@@ -358,4 +425,10 @@ def database_page(files, relative, token, page=1):
             '<p><label>New field <input name="field" required maxlength="100" placeholder="Christmas cards 2026"></label> '
             '<label>Type <select name="kind"><option value="string">Text</option><option value="number">Number</option></select></label> '
             '<button type="submit">Add field</button></p>'
-            '<small>The new field starts blank in every record. Save any pending row edits before adding it.</small></form>')
+            '<small>The new field starts blank in every record. Save any pending row edits before adding it.</small></form>' +
+            '<hr><h3>Delete records</h3><form method="post" action="/database">' + base +
+            _hidden("action", "preview_delete") +
+            '<p><label>Source rows <input name="rows" required maxlength="6000" placeholder="13,21,45 or 13-18"></label> '
+            '<button type="submit">Review deletion</button></p>'
+            '<small>Use the row numbers in this editor. Save pending changes first. '
+            'Records are not removed until you confirm the review page. A backup is retained.</small></form>')
