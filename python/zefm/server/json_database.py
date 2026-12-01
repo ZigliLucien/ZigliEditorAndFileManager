@@ -1,6 +1,8 @@
 """Small schema-defined JSON tables, editable one row at a time."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import math
 import os
@@ -65,6 +67,102 @@ def create_database(files, directory, filename, fields_text, numeric_text, names
     parent = files.resolve(directory)
     if not parent.is_dir():
         raise BrowserError("Directory not found", 404)
+    filename = _child_name(filename)
+    if not filename.lower().endswith(".json"):
+        filename = _child_name(filename + ".json")
+    target = parent / filename
+    _new_file(target, content)
+    return files.relative(target)
+
+
+def import_database(files, directory, filename, source_name, pasted, format_name,
+                    header, fields_text, numeric_text):
+    """Import scalar records into a NEW managed database; never change the source."""
+    if bool(source_name.strip()) == bool(pasted.strip()):
+        raise BrowserError("Choose a source filename OR paste records, not both")
+    parent = files.resolve(directory)
+    if not parent.is_dir():
+        raise BrowserError("Directory not found", 404)
+    if source_name.strip():
+        source = parent / _child_name(source_name.strip())
+        if source.is_symlink():
+            raise BrowserError("Import requires a regular local file")
+        pasted, _ = files.read_text(files.relative(source))
+    if len(pasted.encode("utf-8")) > MAX_EDIT_BYTES:
+        raise BrowserError("Import exceeds the browser editing limit", 413)
+    pasted = pasted[1:] if pasted.startswith("\ufeff") else pasted
+    fields = [v.strip() for v in fields_text.split(",")] if fields_text.strip() else []
+    numbers = {v.strip() for v in numeric_text.split(",") if v.strip()}
+    if header not in ("yes", "no"):
+        raise BrowserError("Invalid header setting")
+    if format_name == "json":
+        if fields:
+            raise BrowserError("JSON imports take their field names from the record objects")
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("Duplicate JSON field: " + key)
+                result[key] = value
+            return result
+        try:
+            records = json.loads(pasted, object_pairs_hook=unique_object)
+        except ValueError as exc:
+            raise BrowserError("Invalid JSON: " + str(exc)) from exc
+        if not isinstance(records, list) or not records or any(not isinstance(v, dict) for v in records):
+            raise BrowserError("JSON import requires a nonempty array of record objects")
+        if len(records) > MAX_ROWS:
+            raise BrowserError("At most 1000 records can be imported", 413)
+        fields = list(dict.fromkeys(k for row in records for k in row))
+    elif format_name in ("pipe", "csv", "tsv"):
+        delimiter = {"pipe": "|", "csv": ",", "tsv": "\t"}[format_name]
+        try:
+            reader = csv.reader(io.StringIO(pasted, newline=""), delimiter=delimiter, strict=True)
+            records = []
+            for row in reader:
+                if not row or (len(row) == 1 and not row[0].strip()):
+                    continue
+                if format_name == "pipe":
+                    row = [v.strip() for v in row]
+                records.append(row)
+                if len(records) > MAX_ROWS + (header == "yes"):
+                    raise BrowserError("At most 1000 records can be imported", 413)
+        except csv.Error as exc:
+            raise BrowserError("Invalid delimited records: " + str(exc)) from exc
+        if header == "yes":
+            if fields:
+                raise BrowserError("Leave field names blank when using a header row")
+            if not records:
+                raise BrowserError("No header row found")
+            fields = [v.strip() for v in records.pop(0)]
+        if any(len(row) != len(fields) for row in records):
+            raise BrowserError("Every record must have the same number of values as the field names")
+    else:
+        raise BrowserError("Unknown import format")
+    if (not 1 <= len(fields) <= MAX_FIELDS or len(set(fields)) != len(fields)
+            or any(not v.strip() or len(v) > 100 or any(ord(c) < 32 for c in v) for v in fields)
+            or not numbers <= set(fields)):
+        raise BrowserError("Enter unique, nonblank field names and valid numeric fields (maximum 20 fields)")
+    schema = {"zefm_table": 1, "fields": [
+        {"name": v, "type": "number" if v in numbers else "string"} for v in fields]}
+    rows = []
+    for i, record in enumerate(records, 1):
+        if not isinstance(record, dict):
+            record = dict(zip(fields, record))
+        converted = {}
+        for key in fields:
+            value = record.get(key)
+            if value is None:
+                converted[key] = None
+                continue
+            if type(value) not in (str, int, float) or (type(value) is float and not math.isfinite(value)):
+                raise BrowserError(f"Unsupported value in record {i}, field {key}: import scalar text or finite numbers only")
+            try:
+                converted[key] = _cell(str(value), "number" if key in numbers else "string")
+            except BrowserError as exc:
+                raise BrowserError(f"Record {i}, field {key}: {exc}") from exc
+        rows.append(converted)
+    content = _encode({"schema": schema, "data": rows})
     filename = _child_name(filename)
     if not filename.lower().endswith(".json"):
         filename = _child_name(filename + ".json")
@@ -193,7 +291,27 @@ def new_database_page(directory, token):
             '<p><label>Names or first-column values (one per line, optional)<br>'
             '<textarea name="names" style="min-height:8rem"></textarea></label></p>'
             '<p><label>Additional blank rows <input name="blanks" type="number" min="0" max="1000" value="5"></label></p>'
-            '<button type="submit">Create database</button></form>'
+            '<button type="submit">Create database</button></form><hr>'
+            '<h2>Import existing records</h2>'
+            '<form method="post" action="/new-database" accept-charset="utf-8">' +
+            _hidden("path", directory) + _hidden("csrf", token) + _hidden("action", "import") +
+            '<p><label>New filename <input name="name" value="addresses.json" required></label></p>'
+            '<p><label>Source filename in this directory <input name="source" placeholder="addresses.txt"></label> '
+            '<small>Or paste records below.</small></p>'
+            '<p><label>Format <select name="import_format"><option value="pipe">Pipe separated (|)</option>'
+            '<option value="csv">CSV</option><option value="tsv">Tab separated</option>'
+            '<option value="json">JSON record array</option></select></label> '
+            '<label>First row is a header <select name="header"><option value="no">No</option>'
+            '<option value="yes">Yes</option></select></label></p>'
+            '<p><label>Field names (for delimited records without headers)<br>'
+            '<input name="fields" style="width:95%" placeholder="Name, Address, Telephone, Category"></label></p>'
+            '<p><label>Numeric fields (optional, comma separated)<br><input name="numeric" style="width:95%"></label></p>'
+            '<p><label>Paste records<br><textarea name="records" style="min-height:10rem" '
+            'placeholder="Name | Address | Telephone | Category"></textarea></label></p>'
+            '<p><small>All fields are text unless explicitly numeric. JSON field names come from the records. '
+            'Blank values become null. Nested JSON objects, arrays and booleans are not supported. '
+            'The original file is unchanged; a new filename is required.</small></p>'
+            '<button type="submit">Import into new database</button></form>'
             '<p><a href="' + _url("/listing", path=directory) + '">Back to directory</a></p>')
 
 
@@ -213,11 +331,14 @@ def database_page(files, relative, token, page=1):
         cells = []
         for j, f in enumerate(fields):
             value = row[f["name"]]
-            cells.append('<td><input form="' + form_id + '" name="v' + str(j) +
-                         '" aria-label="' + _e(f["name"] + " row " + str(i)) +
-                         '" style="width:100%;min-width:7em;box-sizing:border-box" value="' +
-                         _e("" if value is None else value) + '"' +
-                         (' inputmode="decimal"' if f["type"] == "number" else '') + '></td>')
+            attrs = (' form="' + form_id + '" name="v' + str(j) +
+                     '" aria-label="' + _e(f["name"] + " row " + str(i)) +
+                     '" style="width:100%;min-width:7em;box-sizing:border-box;min-height:0"')
+            raw = _e("" if value is None else value)
+            if f["type"] == "number":
+                cells.append('<td><input' + attrs + ' value="' + raw + '" inputmode="decimal"></td>')
+            else:
+                cells.append('<td><textarea' + attrs + ' rows="2">\n' + raw + '</textarea></td>')
         table.append('<tr><th>' + str(i) + '</th>' + ''.join(cells) +
                      '<td><button form="' + form_id + '" type="submit">Save</button></td></tr>')
     nav = ('<p>' + ('<a href="' + _url("/database", path=relative, page=page-1) + '">Previous</a> · ' if page > 1 else '') +
