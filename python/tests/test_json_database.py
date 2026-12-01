@@ -95,3 +95,52 @@ class JsonDatabaseTests(unittest.TestCase):
             add_database_field(self.files, relative, digest, "Another", "string")
         with self.assertRaises(BrowserError):
             add_database_field(self.files, relative, new_digest, "Name", "string")
+
+    def test_import_pipe_addresses(self):
+        from zefm.server.json_database import import_database, new_database_page
+        original = ("Jack Smith | 139 Axle Road, Jonesville, IN | 0644-566-7806 | business\n"
+                    "Mary Brown | 24 Oak Street | | family\n")
+        source = self.root / "addresses.txt"
+        source.write_text(original, encoding="utf-8")
+        relative = import_database(self.files, ".", "addresses.json", source.name, "",
+                                   "pipe", "no", "Name, Address, Telephone, Category", "")
+        data, _, _ = read_database(self.files, relative)
+        self.assertEqual(data["data"][0]["Address"], "139 Axle Road, Jonesville, IN")
+        self.assertEqual(data["data"][0]["Telephone"], "0644-566-7806")
+        self.assertIsNone(data["data"][1]["Telephone"])
+        self.assertEqual(source.read_text(encoding="utf-8"), original)
+        self.assertIn("Import existing records", new_database_page(".", "token"))
+        with self.assertRaises(BrowserError):
+            import_database(self.files, ".", "addresses.json", source.name, "",
+                            "pipe", "no", "Name, Address, Telephone, Category", "")
+
+    def test_import_csv_and_json(self):
+        from zefm.server.json_database import import_database
+        relative = import_database(self.files, ".", "scores", "",
+                                   'Name,Address,Score\nA,"One Main St\nJonesville, IN",95\n',
+                                   "csv", "yes", "", "Score")
+        data, _, _ = read_database(self.files, relative)
+        self.assertEqual(data["data"][0]["Score"], 95)
+        self.assertEqual(data["data"][0]["Address"], "One Main St\nJonesville, IN")
+        self.assertIn("One Main St\nJonesville, IN</textarea>",
+                      database_page(self.files, relative, "token"))
+        relative = import_database(self.files, ".", "contacts", "",
+                                   '[{"Name":"A","ZIP":"00123"},{"Name":"B","Notes":"Friend"}]',
+                                   "json", "no", "", "")
+        data, _, _ = read_database(self.files, relative)
+        self.assertEqual(data["data"][0]["ZIP"], "00123")
+        self.assertIsNone(data["data"][1]["ZIP"])
+        self.assertIsNone(data["data"][0]["Notes"])
+
+    def test_import_rejects_invalid_records_without_creating_file(self):
+        from zefm.server.json_database import import_database
+        for records, fmt, fields, numeric in [
+            ("A|B|C", "pipe", "Name,Address", ""),
+            ("A|oops", "pipe", "Name,Score", "Score"),
+            ('[{"Name":"A","Address":{"city":"X"}}]', "json", "", ""),
+            ('[{"Name":"A","Name":"B"}]', "json", "", ""),
+        ]:
+            with self.assertRaises(BrowserError):
+                import_database(self.files, ".", "invalid.json", "", records,
+                                fmt, "no", fields, numeric)
+            self.assertFalse((self.root / "invalid.json").exists())
