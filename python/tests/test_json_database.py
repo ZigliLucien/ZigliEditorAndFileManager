@@ -144,3 +144,43 @@ class JsonDatabaseTests(unittest.TestCase):
                 import_database(self.files, ".", "invalid.json", "", records,
                                 fmt, "no", fields, numeric)
             self.assertFalse((self.root / "invalid.json").exists())
+
+    def test_review_and_delete_database_records(self):
+        from zefm.server.json_database import delete_preview, delete_database_rows
+        relative = self.create(names="Adams\nBrown\nDavis\nSmith\nWilson", blanks=0)
+        data, original, digest = read_database(self.files, relative)
+        review = delete_preview(self.files, relative, digest, "2,4-5", "token")
+        self.assertIn("3 of 5", review)
+        self.assertIn("Brown", review)
+        self.assertIn("Smith", review)
+        self.assertIn("Wilson", review)
+        self.assertNotIn("Adams", review)
+        self.assertIn("Confirm permanent deletion", review)
+        self.assertEqual(read_database(self.files, relative)[1], original)
+        self.assertFalse(list(self.root.glob("*.bak")))
+        count, backup = delete_database_rows(self.files, relative, digest, "2,4-5")
+        self.assertEqual(count, 3)
+        self.assertEqual((self.root / backup).read_text(encoding="utf-8"), original)
+        changed, _, new_digest = read_database(self.files, relative)
+        self.assertEqual(changed["schema"], data["schema"])
+        self.assertEqual(changed["data"], [data["data"][0], data["data"][2]])
+        with self.assertRaises(BrowserError):
+            delete_database_rows(self.files, relative, digest, "1")
+        count, _ = delete_database_rows(self.files, relative, new_digest, "1-2")
+        self.assertEqual(count, 2)
+        empty, _, _ = read_database(self.files, relative)
+        self.assertEqual(empty["schema"], data["schema"])
+        self.assertEqual(empty["data"], [])
+
+    def test_delete_rejects_invalid_selection_and_open_file(self):
+        from zefm.server.json_database import delete_database_rows
+        relative = self.create()
+        _, original, digest = read_database(self.files, relative)
+        for expression in ("", "0", "4", "3-1", "-1", "1.2", "abc"):
+            with self.assertRaises(BrowserError):
+                delete_database_rows(self.files, relative, digest, expression)
+        with self.assertRaises(BrowserError):
+            delete_database_rows(self.files, relative, digest, "1", lambda path: True)
+        self.assertEqual(read_database(self.files, relative)[1], original)
+        self.assertFalse(list(self.root.glob("*.bak")))
+        self.assertIn("Review deletion", database_page(self.files, relative, "token"))
