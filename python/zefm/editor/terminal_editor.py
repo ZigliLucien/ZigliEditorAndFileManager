@@ -172,11 +172,13 @@ def render_document(screen, path, document, top=0, left=0, message=""):
             screen.addnstr(y, 0, line[left:], max(0, width - 1))
         except curses.error:
             pass
-    status = (f" {path.name}{' *' if document.dirty else ''}"
-              f"  {document.row + 1}:{document.col + 1}"
-              f"  C-S Save  C-Q Quit  C-G Line  C-R Search")
-    if message:
-        status = " " + message
+    # Keep position and total ahead of long filenames and transient messages.
+    # The count uses the same logical lines as Ctrl-G, including an editable
+    # empty final line after a trailing newline.
+    position = f" Ln {document.row + 1}/{len(document.lines)} Col {document.col + 1}"
+    status = (position + (" *" if document.dirty else "") + "  " +
+              (message if message else
+               f"{path.name}  C-S Save  C-Q Quit  C-G Line  C-R Search"))
     try:
         screen.addnstr(height - 1, 0, status.ljust(width - 1),
                        width - 1, curses.A_REVERSE)
@@ -281,13 +283,21 @@ def edit_screen(screen, path, document):
             message = "Redo" if document.redo() else "Nothing to redo"
             continue
         if key == "\x07":  # Ctrl-G: Go to Line
-            response = prompt_input(screen, "Go to line: ")
+            response = prompt_input(screen, f"Line 1-{len(document.lines)} ($=last, -N=from last): ")
             if response is not None:
-                if response.strip().isdigit() and int(response) >= 1:
-                    document.goto_line(int(response))
+                target = response.strip()
+                if target == "$":
+                    document.goto_line(len(document.lines))
+                    message = f"Line {document.row + 1}"
+                elif (target.startswith("-") and target[1:].isascii()
+                      and target[1:].isdigit() and len(target) <= 11):
+                    document.goto_line(len(document.lines) - int(target[1:]))
+                    message = f"Line {document.row + 1}"
+                elif target.isascii() and target.isdigit() and len(target) <= 10 and int(target) >= 1:
+                    document.goto_line(int(target))
                     message = f"Line {document.row + 1}"
                 else:
-                    message = "Enter a positive line number"
+                    message = "Enter a positive line number, $ or -N"
             continue
         if key in ("\x12", "SEARCH_FORWARD"):  # backward / forward search
             direction = -1 if key == "\x12" else 1
