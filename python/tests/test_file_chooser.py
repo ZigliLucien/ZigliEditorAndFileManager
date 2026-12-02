@@ -242,6 +242,17 @@ class ExtensionFilterGuiTests(unittest.TestCase):
         self.assertEqual(popup.result, str((self.folder / "subfolder").resolve()))
         self.assertEqual(dialog.grab_current(), dialog)
 
+    def test_folder_popup_custom_title_and_root_grab(self):
+        self.root.update()
+        popup = FolderChooser(self.root, self.folder,
+                              title="Set ZEFM Working Directory")
+        self.addCleanup(lambda: popup.cancel() if popup.winfo_exists() else None)
+        self.assertEqual(popup.title(), "Set ZEFM Working Directory")
+        self.assertEqual(popup.grab_current(), popup)
+        popup.accept()
+        self.assertEqual(popup.result, str(self.folder.resolve()))
+        self.assertIsNone(self.root.grab_current())
+
     def test_folder_popup_navigation_and_cancel(self):
         dialog = self.chooser()
         self.root.update()
