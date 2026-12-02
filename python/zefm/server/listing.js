@@ -85,6 +85,7 @@
     $("folder-up").setAttribute("aria-disabled", String(data.parent === null));
     $("folder-home").setAttribute("aria-disabled", String(data.relative === "."));
     $("basic-listing").href = pathUrl("/browse", data.relative);
+    $("new-listing-tab").href = listingUrl(data.relative, data.page);
     $("search-string").href = pathUrl("/search-text", data.relative);
     $("new-file").href = pathUrl("/new-file", data.relative, {back: listingUrl(data.relative, state.page + 1)});
     document.title = data.directory + " · ZEFM Listing";
@@ -146,6 +147,12 @@
       case "delete": location.href = operationUrl("/delete", path); return;
       case "notes": location.href = operationUrl("/notes", path); return;
       case "quick": location.href = operationUrl("/edit", path); return;
+      case "view-tab":
+        window.open(operationUrl(row.type === "pdf" ? "/pdf" : "/view", path), "_blank", "noopener");
+        return;
+      case "quick-tab":
+        window.open(operationUrl("/edit", path), "_blank", "noopener");
+        return;
       case "build":
         // Same-tab navigation keeps the listing in browser Back history.
         location.assign(operationUrl("/build", path));
@@ -189,9 +196,9 @@
     dismissMenu();
     menuReturnFocus = source;
     const options = [
-      ["View", "view"], ["Copy", "copy"], ["Rename", "rename"], ["Move", "move"],
+      ["View", "view"], ["View in new tab", "view-tab"], ["Copy", "copy"], ["Rename", "rename"], ["Move", "move"],
       ["Move to Trash", "delete"],
-      ["Edit", "edit"], ["Quick Edit", "quick"], ["Notes", "notes"]
+      ["Edit", "edit"], ["Quick Edit", "quick"], ["Quick Edit in new tab", "quick-tab"], ["Notes", "notes"]
     ];
     if (["md", "markdown", "tex"].includes(row.type)) {
       options.push(["Compile PDF", "build"]);
@@ -209,8 +216,10 @@
     contextMenu.hidden = false;
     const x = event.clientX || source.getBoundingClientRect().left;
     const y = event.clientY || source.getBoundingClientRect().bottom;
-    contextMenu.style.left = Math.max(0, Math.min(x, window.innerWidth - 190)) + "px";
-    contextMenu.style.top = Math.max(0, Math.min(y, window.innerHeight - 260)) + "px";
+    contextMenu.style.maxHeight = Math.max(0, window.innerHeight - 12) + "px";
+    contextMenu.style.overflowY = "auto";
+    contextMenu.style.left = Math.max(0, Math.min(x, window.innerWidth - contextMenu.offsetWidth)) + "px";
+    contextMenu.style.top = Math.max(0, Math.min(y, window.innerHeight - contextMenu.offsetHeight)) + "px";
     contextMenu.querySelector("button").focus();
   }
   document.addEventListener("click", (event) => {
@@ -237,8 +246,18 @@
       const first = make("td");
       const button = make("button", "filename-button", item.name);
       button.type = "button";
-      button.title = "Left click for selected operation; right click for file menu: " + item.name;
-      button.addEventListener("click", () => activateFile(item, chosenMode()));
+      button.title = "Left click for selected operation; Ctrl/Cmd-click or middle-click to view in new tab; right click for file menu: " + item.name;
+      button.addEventListener("click", (event) => {
+        activateFile(item, event.ctrlKey || event.metaKey ? "view-tab" : chosenMode());
+      });
+      button.addEventListener("auxclick", (event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        activateFile(item, "view-tab");
+      });
+      button.addEventListener("mousedown", (event) => {
+        if (event.button === 1) event.preventDefault();
+      });
       button.addEventListener("contextmenu", (event) => showFileMenu(event, item, button));
       button.addEventListener("keydown", (event) => {
         if (event.key === "F10" && event.shiftKey) showFileMenu(event, item, button);
