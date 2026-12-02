@@ -973,7 +973,9 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                         if direction == "rtl" else '')
                     rtl_script = ('<script src="/rtl-keymap.js" defer></script>'
                                   if direction == "rtl" else '')
-                    content = (f'<p><a href="{escape(safe_listing_return(files, back_state, files.relative(files.resolve(rel).parent)), quote=True)}">← Back</a></p>'
+                    listing_return = escape(safe_listing_return(files, back_state, files.relative(files.resolve(rel).parent)), quote=True)
+                    content = (f'<p><a href="{listing_return}">← Back</a> · '
+                               f'<a href="{listing_return}" target="_blank" rel="noopener">Open another file in a new tab</a></p>'
                                f'<h2>Quick edit{" (RTL)" if direction == "rtl" else ""}: {escape(rel)}</h2>'
                                '<form action="/edit" method="post" accept-charset="utf-8">'
                                f'<input type="hidden" name="csrf" value="{escape(token, quote=True)}">'
