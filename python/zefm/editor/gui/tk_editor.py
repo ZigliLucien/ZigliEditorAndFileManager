@@ -54,7 +54,7 @@ from ..json_records import record_bounds, record_index, adjacent_record, outline
 from ..json_tools import parse_simple_path, value_at_path, format_json
 from ..mode_tools import validate_json, validate_json_details, indentation
 from .tk_clipboard import TkClipboard
-from .file_chooser import choose_file
+from .file_chooser import choose_file, choose_folder
 from .keyboard_policy import install_editor_shortcut
 
 class Window:
@@ -3694,8 +3694,8 @@ class Window:
         return True
 
     def set_working_directory(self):
-        path=filedialog.askdirectory(parent=self.root,initialdir=self.working_directory.initial_directory(),
-                                    title="Set ZEFM Working Directory",mustexist=True)
+        path = choose_folder(self.root, self.working_directory.initial_directory(),
+                             title="Set ZEFM Working Directory")
         if path:
             try:self.working_directory.set_directory(path)
             except ValueError as exc:messagebox.showerror("Working Directory",str(exc),parent=self.root);return
@@ -4146,8 +4146,8 @@ class Window:
         try:
             accounts = discover_maildirs()
             if not accounts:
-                selected = filedialog.askdirectory(
-                    parent=self.root, initialdir=str(Path.home()),
+                selected = choose_folder(
+                    self.root, Path.home(),
                     title="Select a Maildir folder (contains cur/ and new/)")
                 if not selected:
                     return
