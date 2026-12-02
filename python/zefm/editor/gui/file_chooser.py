@@ -317,15 +317,17 @@ class FileChooser(tk.Toplevel):
 class FolderChooser(tk.Toplevel):
     """Small directory-only chooser with explicit Tk wheel handling."""
 
-    def __init__(self, parent, initialdir):
+    def __init__(self, parent, initialdir, *, title="Choose Folder"):
         super().__init__(parent)
         self.withdraw()
         self.parent = parent
         self.folder = Path(initialdir).expanduser().resolve()
+        if not self.folder.is_dir():
+            self.folder = Path.home()
         self.result = None
         self.previous_grab = parent.grab_current()
         self.previous_focus = parent.focus_get()
-        self.title("Choose Folder")
+        self.title(title)
         self.geometry("640x440")
         self.minsize(360, 240)
         self.transient(parent)
@@ -447,8 +449,8 @@ class FolderChooser(tk.Toplevel):
             self.previous_focus.focus_set()
 
 
-def choose_folder(parent, initialdir):
-    dialog = FolderChooser(parent, initialdir)
+def choose_folder(parent, initialdir, *, title="Choose Folder"):
+    dialog = FolderChooser(parent, initialdir, title=title)
     parent.wait_window(dialog)
     return dialog.result
 
