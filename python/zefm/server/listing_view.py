@@ -90,6 +90,7 @@ def listing_shell(hostname: str, token: str, desktop_editor: bool) -> bytes:
             '<header class="top-line"><div id="top"><nav class="folder-navigation" aria-label="Directory navigation">'
             '<a id="folder-home" href="/listing?path=." title="Go to browsing root">Home</a>'
             '<a id="folder-up" href="/listing?path=." title="Go to parent directory">Up</a>'
+            '<a id="new-listing-tab" href="/listing?path=." target="_blank" rel="noopener" title="Open an independent copy of this listing">New tab</a>'
             '</nav><div id="breadcrumbs" aria-label="Current directory"></div>'
             '<div id="directory-title">ZEFM file listing</div></div>'
             f'<aside id="local"><a href="/" id="home-name">zefm@{title}</a>'
