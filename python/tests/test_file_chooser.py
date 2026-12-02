@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from zefm.editor.gui.file_chooser import (
-    wheel_steps, directory_entries, OPEN_FILTERS, FileChooser)
+    wheel_steps, directory_entries, OPEN_FILTERS, FileChooser, FolderChooser)
 
 
 class WheelTests(unittest.TestCase):
@@ -216,6 +216,48 @@ class ExtensionFilterGuiTests(unittest.TestCase):
         self.root.update()
         self.assertAlmostEqual(dialog.tree.yview()[0], before)
 
+    def test_folder_popup_wheel_and_nested_grab(self):
+        for number in range(100):
+            (self.folder / f"folder-{number:03}").mkdir()
+        dialog = self.chooser()
+        self.root.update()
+        popup = FolderChooser(dialog, self.folder)
+        self.addCleanup(lambda: popup.cancel() if popup.winfo_exists() else None)
+        self.root.update()
+        self.assertEqual(popup.grab_current(), popup)
+        self.assertTrue(all(p.is_dir() for p in popup.paths.values()))
+        self.assertNotIn(".git", {p.name for p in popup.paths.values()})
+        first = popup.tree.get_children()[0]
+        popup.tree.selection_set(first)
+        before = popup.tree.yview()[0]
+        if self.root.tk.call("tk", "windowingsystem") == "x11":
+            popup.tree.event_generate("<Button-5>", x=10, y=50)
+        else:
+            popup.tree.event_generate("<MouseWheel>", delta=-120, x=10, y=50)
+        self.root.update()
+        self.assertGreater(popup.tree.yview()[0], before)
+        self.assertEqual(popup.tree.selection(), (first,))
+        popup.location.set(str(self.folder / "subfolder"))
+        popup.accept()
+        self.assertEqual(popup.result, str((self.folder / "subfolder").resolve()))
+        self.assertEqual(dialog.grab_current(), dialog)
+
+    def test_folder_popup_navigation_and_cancel(self):
+        dialog = self.chooser()
+        self.root.update()
+        popup = FolderChooser(dialog, self.folder)
+        self.addCleanup(lambda: popup.cancel() if popup.winfo_exists() else None)
+        popup.show_hidden.set(True)
+        popup.populate()
+        self.assertIn(".git", {p.name for p in popup.paths.values()})
+        popup.navigate("subfolder")
+        self.assertEqual(popup.folder, (self.folder / "subfolder").resolve())
+        popup.go_up()
+        self.assertEqual(popup.folder, self.folder.resolve())
+        popup.cancel()
+        self.assertIsNone(popup.result)
+        self.assertEqual(dialog.grab_current(), dialog)
+
     def test_filter_switch_and_folder_navigation(self):
         dialog = self.chooser()
         self.assertEqual(self.visible(dialog),
@@ -227,7 +269,7 @@ class ExtensionFilterGuiTests(unittest.TestCase):
         self.assertEqual(FileChooser.last_open_filter, "LaTeX (*.tex)")
         # Navigate independently of the file listing using Change Folder.
         with patch(
-                "zefm.editor.gui.file_chooser.filedialog.askdirectory",
+                "zefm.editor.gui.file_chooser.choose_folder",
                 return_value=str(self.folder / "subfolder")) as directory:
             dialog.change_folder()
         directory.assert_called_once()
@@ -300,7 +342,7 @@ class ExtensionFilterGuiTests(unittest.TestCase):
         dialog.filter_changed()
         self.assertEqual(self.visible(dialog), {".secret.json"})
         # Changing the folder leaves both filters intact.
-        with patch("zefm.editor.gui.file_chooser.filedialog.askdirectory",
+        with patch("zefm.editor.gui.file_chooser.choose_folder",
                    return_value=str(self.folder / "subfolder")):
             dialog.change_folder()
         self.assertEqual(dialog.filename_query.get(), "secret")
