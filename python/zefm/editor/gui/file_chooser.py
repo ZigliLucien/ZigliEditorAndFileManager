@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox
 
 
 def wheel_steps(event):
@@ -259,9 +259,7 @@ class FileChooser(tk.Toplevel):
 
     def change_folder(self):
         """Choose a directory separately from the extension-filtered file list."""
-        selected = filedialog.askdirectory(
-            parent=self, title="Choose folder", initialdir=str(self.folder),
-            mustexist=True)
+        selected = choose_folder(self, self.folder)
         if selected:
             self.folder = Path(selected).expanduser().resolve()
             self.name.set("")
@@ -314,6 +312,145 @@ class FileChooser(tk.Toplevel):
     def cancel(self):
         self.grab_release()
         self.destroy()
+
+
+class FolderChooser(tk.Toplevel):
+    """Small directory-only chooser with explicit Tk wheel handling."""
+
+    def __init__(self, parent, initialdir):
+        super().__init__(parent)
+        self.withdraw()
+        self.parent = parent
+        self.folder = Path(initialdir).expanduser().resolve()
+        self.result = None
+        self.previous_grab = parent.grab_current()
+        self.previous_focus = parent.focus_get()
+        self.title("Choose Folder")
+        self.geometry("640x440")
+        self.minsize(360, 240)
+        self.transient(parent)
+        self.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.bind("<Escape>", lambda event: self.cancel() or "break")
+
+        header = ttk.Frame(self, padding=8)
+        header.pack(fill="x")
+        ttk.Button(header, text="Up", command=self.go_up).pack(side="left")
+        ttk.Button(header, text="Home", command=lambda: self.navigate(Path.home())).pack(side="left", padx=5)
+        self.location = tk.StringVar(value=str(self.folder))
+        entry = ttk.Entry(header, textvariable=self.location)
+        entry.pack(side="left", fill="x", expand=True, padx=5)
+        entry.bind("<Return>", lambda event: self.go_to_path() or "break")
+        ttk.Button(header, text="Go", command=self.go_to_path).pack(side="left")
+        self.show_hidden = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self, text="Show hidden folders", variable=self.show_hidden,
+                        command=self.populate).pack(anchor="w", padx=10)
+        area = ttk.Frame(self, padding=(8, 4))
+        area.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(area, show="tree", selectmode="browse")
+        self.tree.column("#0", stretch=True, width=500)
+        bar = ttk.Scrollbar(area, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=bar.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        for widget in (self.tree, bar, area):
+            for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                widget.bind(event, self.on_wheel)
+        self.tree.bind("<Double-1>", self.open_selected)
+        self.tree.bind("<Return>", self.open_selected)
+        self.tree.bind("<BackSpace>", lambda event: self.go_up() or "break")
+
+        bottom = ttk.Frame(self, padding=8)
+        bottom.pack(fill="x")
+        ttk.Button(bottom, text="Cancel", command=self.cancel).pack(side="right")
+        ttk.Button(bottom, text="Choose Folder", command=self.accept).pack(side="right", padx=6)
+        self.populate()
+        self.deiconify()
+        self.wait_visibility()
+        self.grab_set()
+        self.tree.focus_set()
+
+    def on_wheel(self, event):
+        return FileChooser.on_wheel(self, event)
+
+    def populate(self):
+        self.location.set(str(self.folder))
+        self.tree.delete(*self.tree.get_children())
+        self.paths = {}
+        try:
+            entries = sorted(
+                (p for p in self.folder.iterdir() if p.is_dir()
+                 and (self.show_hidden.get() or not p.name.startswith("."))),
+                key=lambda p: (p.name.casefold(), p.name))
+        except OSError as exc:
+            messagebox.showerror("Cannot list folder", str(exc), parent=self)
+            return
+        for index, path in enumerate(entries):
+            item = str(index)
+            self.paths[item] = path
+            self.tree.insert("", "end", iid=item, text=path.name)
+        self.tree.yview_moveto(0)
+
+    def navigate(self, path):
+        try:
+            path = Path(path).expanduser()
+            if not path.is_absolute():
+                path = self.folder / path
+            path = path.resolve()
+            if not path.is_dir():
+                raise ValueError("Not an existing folder")
+        except (OSError, RuntimeError, ValueError) as exc:
+            messagebox.showwarning("Cannot open folder", str(exc), parent=self)
+            return
+        self.folder = path
+        self.populate()
+
+    def go_to_path(self):
+        self.navigate(self.location.get().strip())
+
+    def go_up(self):
+        self.navigate(self.folder.parent)
+
+    def selected_path(self):
+        selected = self.tree.selection()
+        return self.paths.get(selected[0]) if selected else None
+
+    def open_selected(self, event=None):
+        path = self.selected_path()
+        if path is not None:
+            self.navigate(path)
+        return "break"
+
+    def accept(self):
+        # A manually entered path takes precedence; otherwise choose the
+        # highlighted directory or the directory currently being browsed.
+        typed = self.location.get().strip()
+        path = (Path(typed).expanduser() if typed != str(self.folder)
+                else self.selected_path() or self.folder)
+        try:
+            if not path.is_absolute():
+                path = self.folder / path
+            path = path.resolve()
+            if not path.is_dir():
+                raise ValueError("Not an existing folder")
+        except (OSError, RuntimeError, ValueError) as exc:
+            messagebox.showwarning("Cannot choose folder", str(exc), parent=self)
+            return
+        self.result = str(path)
+        self.cancel()
+
+    def cancel(self):
+        self.grab_release()
+        self.destroy()
+        if self.previous_grab is not None and self.previous_grab.winfo_exists():
+            self.previous_grab.grab_set()
+        if self.previous_focus is not None and self.previous_focus.winfo_exists():
+            self.previous_focus.focus_set()
+
+
+def choose_folder(parent, initialdir):
+    dialog = FolderChooser(parent, initialdir)
+    parent.wait_window(dialog)
+    return dialog.result
 
 
 def choose_file(parent, initialdir, *, save=False, initialfile=""):
