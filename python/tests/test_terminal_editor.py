@@ -4,7 +4,7 @@ from unittest.mock import patch, Mock
 
 from zefm.__main__ import build_parser, main
 from pathlib import Path
-from zefm.editor.terminal_editor import TextDocument, edit_screen
+from zefm.editor.terminal_editor import TextDocument, edit_screen, render_document
 
 
 class TerminalEditingTests(unittest.TestCase):
@@ -169,6 +169,38 @@ class TerminalEditingTests(unittest.TestCase):
             edit_screen(screen, Path("sample.txt"), doc)
         self.assertEqual(doc.last_search, saved)
         self.assertEqual((doc.row, doc.col), origin)
+
+    def test_status_live_line_count(self):
+        doc = TextDocument.from_text("first\nsecond\n")
+        screen = Mock()
+        screen.getmaxyx.return_value = (10, 40)
+        path = Path("a-very-long-filename-for-terminal-status.txt")
+        def status(message=""):
+            screen.addnstr.reset_mock()
+            render_document(screen, path, doc, message=message)
+            return screen.addnstr.call_args.args[2]
+        self.assertIn("Ln 1/3 Col 1", status())
+        doc.goto_line(3)
+        doc.newline()
+        self.assertIn("Ln 4/4 Col 1", status())
+        doc.backspace()
+        self.assertIn("Ln 3/3 Col 1", status("Saved"))
+        self.assertIn("Saved", status("Saved"))
+        doc = TextDocument.from_text("")
+        self.assertIn("Ln 1/1 Col 1", status())
+
+    def test_goto_from_end(self):
+        doc = TextDocument.from_text("\n".join(str(n) for n in range(1, 101)))
+        screen = Mock()
+        screen.getmaxyx.return_value = (24, 80)
+        with patch("zefm.editor.terminal_editor.curses.raw"), \
+             patch("zefm.editor.terminal_editor.curses.noecho"):
+            for entry, expected in (("$", 100), ("-10", 90), ("-999", 1), ("50", 50)):
+                with self.subTest(entry=entry):
+                    screen.get_wch.side_effect = ["\x07", *entry, "\n", "\x11"]
+                    edit_screen(screen, Path("sample.txt"), doc)
+                    self.assertEqual((doc.row, doc.col), (expected - 1, 0))
+                    self.assertFalse(doc.dirty)
 
     def test_terminal_dispatch(self):
         self.assertTrue(build_parser().parse_args(["-t", "file.txt"]).terminal)
