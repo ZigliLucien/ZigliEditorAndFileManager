@@ -4,7 +4,7 @@ import tkinter as tk
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from zefm.editor.gui.file_chooser import (
     wheel_steps, directory_entries, OPEN_FILTERS, FileChooser)
@@ -23,6 +23,25 @@ class WheelTests(unittest.TestCase):
         self.assertEqual(wheel_steps(SimpleNamespace(num=None, delta=1)), -1)
         self.assertEqual(wheel_steps(SimpleNamespace(num=None, delta=-1)), 1)
         self.assertEqual(wheel_steps(SimpleNamespace(num=None, delta=0)), 0)
+
+    def test_wheel_scrolls_viewport_without_selecting_files(self):
+        tree = Mock()
+        chooser = SimpleNamespace(tree=tree)
+        for event, steps in (
+                (SimpleNamespace(num=4, delta=0), -3),
+                (SimpleNamespace(num=5, delta=0), 3),
+                (SimpleNamespace(num=None, delta=-240), 6),
+                (SimpleNamespace(num=None, delta=1), -1)):
+            tree.reset_mock()
+            self.assertEqual(FileChooser.on_wheel(chooser, event), "break")
+            tree.yview_scroll.assert_called_once_with(steps, "units")
+            tree.selection_set.assert_not_called()
+            tree.focus.assert_not_called()
+            tree.see.assert_not_called()
+        tree.reset_mock()
+        self.assertEqual(FileChooser.on_wheel(
+            chooser, SimpleNamespace(num=None, delta=0)), "break")
+        tree.yview_scroll.assert_not_called()
 
     def test_directory_sorting(self):
         with TemporaryDirectory() as temp:
@@ -167,6 +186,35 @@ class ExtensionFilterGuiTests(unittest.TestCase):
     @staticmethod
     def visible(dialog):
         return {p.name for p in dialog.paths.values()}
+
+    def test_wheel_scrolls_long_listing_without_changing_filename(self):
+        for number in range(100):
+            (self.folder / f"file-{number:03}.txt").touch()
+        dialog = self.chooser()
+        self.root.update()
+        dialog.tree.yview_moveto(0)
+        self.root.update()
+        before = dialog.tree.yview()[0]
+        selected = dialog.tree.selection()
+        dialog.name.set("typed-filename.txt")
+        dialog.name_entry.focus_set()
+        self.root.update()
+        # Exercise the installed widget binding rather than calling the
+        # handler directly. The file list must scroll without keyboard focus.
+        if self.root.tk.call("tk", "windowingsystem") == "x11":
+            dialog.tree.event_generate("<Button-5>", x=10, y=50)
+        else:
+            dialog.tree.event_generate("<MouseWheel>", delta=-120, x=10, y=50)
+        self.root.update()
+        self.assertGreater(dialog.tree.yview()[0], before)
+        self.assertEqual(dialog.tree.selection(), selected)
+        self.assertEqual(dialog.name.get(), "typed-filename.txt")
+        if self.root.tk.call("tk", "windowingsystem") == "x11":
+            dialog.tree.event_generate("<Button-4>", x=10, y=50)
+        else:
+            dialog.tree.event_generate("<MouseWheel>", delta=120, x=10, y=50)
+        self.root.update()
+        self.assertAlmostEqual(dialog.tree.yview()[0], before)
 
     def test_filter_switch_and_folder_navigation(self):
         dialog = self.chooser()
