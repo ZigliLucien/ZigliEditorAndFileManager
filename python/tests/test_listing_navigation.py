@@ -102,5 +102,42 @@ class NavigationBrowserTests(unittest.TestCase):
             "path":"Sub/bonjour.txt","back":self.back}))[0], 200)
 
 
+    def test_new_browser_tab_controls(self):
+        status, html = self.get(self.back)
+        self.assertEqual(status, 200)
+        self.assertIn('id="new-listing-tab"', html)
+        self.assertIn('target="_blank" rel="noopener"', html)
+        status, js = self.get("/listing.js")
+        self.assertEqual(status, 200)
+        for label in ("View in new tab", "Quick Edit in new tab", "view-tab", "quick-tab"):
+            self.assertIn(label, js)
+        self.assertIn('"_blank", "noopener"', js)
+        status, html = self.get("/edit?" + urlencode({
+            "path":"Sub/bonjour.txt", "back":self.back}))
+        self.assertEqual(status, 200)
+        self.assertIn("Open another file in a new tab", html)
+        self.assertIn(self.back.replace("&", "&amp;"), html)
+
+    def test_independent_edit_sessions(self):
+        import hashlib
+        other = self.root / "Sub" / "other.txt"
+        other.write_text("second", encoding="utf-8")
+        for filename, original, replacement in (
+                ("bonjour.txt", "hello", "first edited"),
+                ("other.txt", "second", "second edited")):
+            relative = "Sub/" + filename
+            status, html = self.get("/edit?" + urlencode({"path":relative, "back":self.back}))
+            self.assertEqual(status, 200)
+            digest = hashlib.sha256(original.encode()).hexdigest()
+            self.assertIn(digest, html)
+            fields = {"csrf":self.browser.token, "path":relative,
+                      "digest":digest, "content":replacement, "back":self.back}
+            self.assertEqual(self.get("/edit", fields)[0], 200)
+            # A second tab with the original revision must not overwrite the save.
+            self.assertEqual(self.get("/edit", fields)[0], 409)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "first edited")
+        self.assertEqual(other.read_text(encoding="utf-8"), "second edited")
+
+
 if __name__ == "__main__":
     unittest.main()
