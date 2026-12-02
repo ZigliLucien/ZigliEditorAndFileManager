@@ -1,8 +1,8 @@
 """Mouse-wheel-friendly file chooser for the Tk ZEFM editor.
 
 Unlike some Tk native file dialog builds, a Treeview gives predictable
-Linux/X11 Button-4/5 and Windows/macOS MouseWheel behavior.  The wheel
-advances the current file selection, and the list scrolls with it.
+Linux/X11 Button-4/5 and Windows/macOS MouseWheel behavior. The wheel
+scrolls the visible list without changing the selected filename.
 No filesystem writes happen in this dialog.
 """
 from __future__ import annotations
@@ -233,21 +233,14 @@ class FileChooser(tk.Toplevel):
             self.tree.see(children[0])
 
     def on_wheel(self, event):
-        items = self.tree.get_children()
-        if not items:
-            return "break"
-        selected = self.tree.selection()
+        """Scroll the viewport, not the selection or filename entry."""
         step = wheel_steps(event)
         if step:
-            target = next_row(items, selected[0] if selected else None, step)
-            self.tree.selection_set(target)
-            self.tree.focus(target)
-            self.tree.see(target)
-            # Updating the filename directly avoids race conditions between
-            # wheel events and Tk's queued <<TreeviewSelect>> virtual event.
-            path = self.paths.get(target)
-            if path is not None:
-                self.name.set(path.name if path.is_file() else "")
+            # Conventional wheel notches move three rows; small trackpad
+            # deltas retain finer control. No directory scan or focus change.
+            if getattr(event, "num", None) in (4, 5) or abs(getattr(event, "delta", 0) or 0) >= 120:
+                step *= 3
+            self.tree.yview_scroll(step, "units")
         return "break"
 
     def selection_changed(self, event=None):
