@@ -1,6 +1,6 @@
 # ZEFM Python — ServPak migration and release checklist
 
-Updated 2026-12-02. This is a functional-scope review, not a claim of
+Updated 2026-12-03. This is a functional-scope review, not a claim of
 byte-for-byte Java parity or a completed regression run.
 
 ## Design constraints
@@ -70,7 +70,8 @@ plugins under Plugins/ should be audited separately if required.
 ## Release validation
 
 User-confirmed: normal ZEFM browser-tab operation; terminal mode and
-live line count/end-relative navigation. Many earlier editor/file/data
+live line count/end-relative navigation; mouse-wheel scrolling in the
+File Chooser's Change Folder popup. Many earlier editor/file/data
 workflows were verified interactively during development.
 
 Pending:
@@ -83,9 +84,11 @@ Pending:
   database import/edit/delete/backup, numeric calculations and printing.
 - Smoke-test Linux, macOS, and Alpine; document dependency versions and
   unsupported older Python versions rather than promise universal support.
-- Refresh the current README and installation/dependency instructions.
+- Current README quick start and optional dependencies are documented.
+  Validate the installation instructions on each target platform; update
+  the remaining historical feature documents where needed.
 - Review menu placeholders; do not remove retained commands without
   checking their purpose.
 
 Do not tag a stable 1.0 release until the release checks are completed.
-No runtime behavior changed by this review.
+The checklist is documentation, not evidence that pending tests passed.
