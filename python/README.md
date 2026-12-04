@@ -1,4 +1,132 @@
-# ZEFM Python port — v6 desktop preview
+# ZEFM — Python editor and file manager
+
+ZEFM (Zigli Editor and File Manager) is a lightweight, local working
+environment for text, LaTeX, Python, structured data and personal information.
+The Python port retains the useful workflows of the original Java system
+without requiring Java, a database server or an application framework.
+
+**Status:** preparing for the 1.0 release. See
+[RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for outstanding verification
+and scope decisions. This is not a declaration of a stable 1.0 release.
+
+## Quick start
+
+Use a modern Python 3 installation (3.11 or newer recommended for a new
+installation; the full minimum-version compatibility matrix has not been
+verified). From the repository root:
+
+```sh
+cd python
+python3 -m zefm --help
+python3 -m zefm                       # Tk editor
+python3 -m zefm notes.tex             # edit a file
+python3 -m zefm -t notes.tex          # terminal editor
+python3 -m zefm --mode files --root "$HOME"
+python3 -m zefm --mode both
+```
+
+The editor opens named files, but creates a nonexistent file only when
+saved. The browser service is local to the machine and its selected
+filesystem root. Stop a standalone browser service with Ctrl-C;
+closing the combined editor also stops its service.
+
+For a convenient command, from the repository root (not python/):
+
+```sh
+chmod +x python/bin/zefm
+mkdir -p "$HOME/.local/bin"
+ln -s "$(pwd)/python/bin/zefm" "$HOME/.local/bin/zefm"
+```
+
+Ensure `$HOME/.local/bin` is on PATH. If a launcher already exists, inspect
+it before changing it; existing /usr/local/bin/zefm installations need not
+be replaced. The launcher resolves its symlink to the checkout. Update
+an existing python-port checkout with `git pull --ff-only`, then restart ZEFM.
+
+## Install only what you use
+
+| Component | Requirements |
+|---|---|
+| Desktop editor | Python and Tkinter with a graphical display |
+| Terminal editor | Python with curses and a terminal; no Tk display |
+| Local browser file manager | Python standard-library HTTP service and a browser |
+| DataFrame analysis | pandas, imported on demand |
+| BibTeX analysis | pandas and bibtexparser 1.x (1.4.3 used in testing) |
+| LaTeX compilation | LuaLaTeX; latexmk for optional automatic multi-pass builds |
+| Advanced JSON queries | jq, installed separately |
+| Markdown rendering and document PDF | Discount makepage/markdown and, for PDF, WeasyPrint as appropriate |
+
+Use the same Python interpreter for optional packages as for the launcher:
+```sh
+python3 -m pip install pandas 'bibtexparser==1.4.3'
+```
+
+Only install these if you need DataFrame or bibliography analysis.
+On distributions with externally managed Python, use the distribution's
+packages or a virtual environment instead of modifying system Python.
+A native Tk installation can be checked using `python3 -m tkinter`.
+On Alpine Linux, install `python3-tkinter` for the desktop editor; no
+graphical toolkit is needed for terminal-only use. On macOS use a
+Python installation with compatible Tk support. Exact OS package versions
+and older Python compatibility are still subject to release testing.
+
+## Current workflows
+
+- **Desktop editor:** tabbed buffers, UTF-8, undo/redo, search/replace,
+  LaTeX outline and compilation, syntax highlighting and structural
+  navigation for Python, JSON/JSONL and Markdown. File and folder choosers
+  support mouse-wheel viewport scrolling without changing selection.
+  Change Folder is independent of filename and extension filters.
+- **Terminal editor:** `zefm -t filename`, a small curses editor with
+  Emacs-style navigation, save, search, undo and redo. Status displays
+  current/total lines and column, for example `Ln 245/1280 Col 17`.
+  Ctrl-G accepts a one-based line number, `$` for the last line, or
+  `-10` for ten lines before the last. The final editable blank line
+  counts when the document ends in a newline.
+- **Browser file manager:** GoFM-style directory browsing, sort/filter,
+  pagination, text/PDF viewing, Quick Edit, file operations and notes.
+  Ordinary filename clicks stay in the current tab. Ctrl/Cmd-click,
+  middle-click and the new-tab context actions allow independent tabs.
+- **Data:** DataFrame views of CSV, JSON, JSONL and BibTeX, with filtering,
+  sorting, column and row selection, grouping by value/year/month,
+  statistics, row totals/means, transposition and export. Nested JSON
+  arrays can be selected by a simple record path (e.g. .feed.entry).
+  Managed JSON databases support creating fields and rows, record import,
+  row editing/deletion and backups. Print views support tables, lists
+  and 30-per-sheet address labels. Ordinary files remain the storage.
+- **Calendar and diary:** local calendar, ICS import/export, diary entries
+  and search. No external calendar service is required.
+- **Language tools:** Unicode insertion, Alt keymaps, dictionaries and RTL
+  browser editing. Tk's text widget has bidi limitations; use the browser
+  workflow where appropriate. Original lexical dictionary recovery and
+  comprehensive mixed-direction testing remain separate tasks.
+
+## Testing and documentation
+
+From python/:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Tk GUI tests need a display; a headless run may skip them. External
+programs and browser behavior require additional live smoke tests.
+
+- [Release checklist](RELEASE_CHECKLIST.md)
+- [Browser file manager](BROWSER_FILE_MANAGER.md)
+- [Port status and historical development notes](PORT_STATUS.md)
+- [Process map](PROCESS_MAP.md)
+- [Dictionary migration](DICTIONARY_MIGRATION.md)
+
+---
+
+## Historical development notes (v6 onward)
+
+The following entries record the incremental port. Statements about
+missing features, old requirements, wheel selection, default behavior
+and experimental status describe their respective versions, not the
+current feature set. Where they conflict, use the current overview above.
+
 
 ## Minimal terminal editor (experimental)
 
