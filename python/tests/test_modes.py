@@ -7,6 +7,8 @@ class ModeTests(unittest.TestCase):
  def test_extension_and_case(self):
   self.assertEqual(self.r.detect('abc.PY').name,'python')
   self.assertEqual(self.r.detect('paper.tex').name,'latex')
+ def test_yiddish_text_extension(self):
+  self.assertEqual(self.r.detect('diary.YID',text='#!/usr/bin/env python3').name,'text')
  def test_filename_precedence(self):self.assertEqual(self.r.detect('Makefile').name,'makefile')
  def test_content_and_fallback(self):
   self.assertEqual(self.r.detect(text='#!/usr/bin/env python3\nprint(1)').name,'python')
