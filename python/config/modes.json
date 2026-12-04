@@ -16,6 +16,7 @@
     ".ndjson": "json",
     ".csv": "csv",
     ".txt": "text",
+    ".yid": "text",
     ".properties": "properties",
     ".pl": "perl",
     ".pm": "perl"
