@@ -118,6 +118,24 @@ class NavigationBrowserTests(unittest.TestCase):
         self.assertIn("Open another file in a new tab", html)
         self.assertIn(self.back.replace("&", "&amp;"), html)
 
+    def test_yiddish_extension_defaults_to_rtl(self):
+        original = "אַ גוטן טאָג — ZEFM 123"
+        for filename in ("diary.yid", "diary.YID"):
+            (self.root / "Sub" / filename).write_text(original, encoding="utf-8")
+            status, html = self.get("/edit?" + urlencode({"path": "Sub/" + filename}))
+            self.assertEqual(status, 200, html)
+            self.assertIn('dir="rtl"', html)
+            self.assertIn('id="zefm-yiddish-keymap" checked', html)
+            self.assertIn('/rtl-keymap.js', html)
+            self.assertIn(original, html)
+            status, html = self.get("/edit?" + urlencode({
+                "path": "Sub/" + filename, "dir": "ltr"}))
+            self.assertEqual(status, 200)
+            self.assertNotIn('id="zefm-yiddish-keymap"', html)
+        status, html = self.get("/edit?path=Sub/bonjour.txt")
+        self.assertEqual(status, 200)
+        self.assertNotIn('id="zefm-yiddish-keymap"', html)
+
     def test_independent_edit_sessions(self):
         import hashlib
         other = self.root / "Sub" / "other.txt"
