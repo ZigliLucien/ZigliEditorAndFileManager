@@ -957,7 +957,7 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                 elif parsed.path == "/edit":
                     if set(args) - {"path", "dir", "back"}:
                         raise BrowserError("Unexpected edit parameters", 400)
-                    direction = args.get("dir", "ltr")
+                    direction = args.get("dir", "rtl" if Path(rel).suffix.casefold() == ".yid" else "ltr")
                     if direction not in ("ltr", "rtl"):
                         raise BrowserError("Invalid text direction", 400)
                     text, digest = files.read_text(rel)
