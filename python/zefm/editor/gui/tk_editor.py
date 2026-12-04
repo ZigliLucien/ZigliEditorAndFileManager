@@ -213,6 +213,9 @@ class Window:
         self.tabs.bind("<<NotebookTabChanged>>", self._tab_changed)
         self.disk_poll_id = self.root.after(3000, self._disk_monitor_tick)
         self.root.geometry("920x680")
+        # Open the active saved Yiddish file once after startup, not on
+        # every tab switch. In combined mode the listing starts first.
+        self.root.after_idle(self._auto_yiddish_browser)
         # Only enable the listener when Okular is selected. Ordinary
         # browser-only editor sessions do not need a background server.
         if self.pdf_viewer.viewer == "okular":
@@ -450,6 +453,7 @@ class Window:
         self.buffer_modes[str(frame)] = self.mode_registry.detect(path,text)
         self.buffer_languages[str(frame)] = "system"
         self.buffer_keymaps[str(frame)] = None
+        self._apply_filename_language(str(frame), path)
         self.tabs.add(frame,text=path.rsplit("/",1)[-1] if path else "Untitled")
         self.tabs.select(frame);widget.focus_set()
         self._last_active_tab = str(frame)
@@ -2823,6 +2827,14 @@ class Window:
             initialvalue=abs(self.editor_font.actual("size")),minvalue=6,maxvalue=72)
         if size is not None:self._set_font_style(size=size)
 
+    def _apply_filename_language(self, tab, path):
+        """Use original Yiddish defaults for .yid buffers only."""
+        if path and Path(path).suffix.casefold() == ".yid":
+            self.buffer_languages[tab] = "yi"
+            self.buffer_keymaps[tab] = ("Yiddish" if "Yiddish" in self.available_keymaps
+                                        else None)
+            self._apply_rtl_alignment(tab)
+
     def _apply_rtl_alignment(self, tab):
         """Align Yiddish paragraphs on the right without altering stored text.
 
@@ -3904,6 +3916,7 @@ class Window:
             self.new_buffer(path=b.path,text=b.text)
             self.working_directory.used_file(b.path)
             self.recent_files.record(b.path)
+            self._auto_yiddish_browser()
         except (OSError,UnicodeError) as exc:
             messagebox.showerror('Open failed',str(exc),parent=self.root)
 
@@ -3965,6 +3978,8 @@ class Window:
                 # Save As changes the source identity. Reload only a preference
                 # associated with the new path, not the previous file's master.
                 self.latex_masters[current_tab] = self.latex_master_preferences.get(path)
+                if not old_path or Path(old_path).suffix.casefold() != Path(path).suffix.casefold():
+                    self._apply_filename_language(current_tab, path)
             self.saved_messages[current_tab]=f"Saved: {Path(path).name}"
             self._status(widget)
             return True
@@ -4095,6 +4110,23 @@ class Window:
             self.status.set("Browser Quick Edit opened; Save there, then review the disk-change notice in TPEditor.")
         except (OSError, UnicodeError, ValueError) as exc:
             messagebox.showerror(label, str(exc), parent=self.root)
+
+    def _auto_yiddish_browser(self):
+        """Open saved .yid in native BiDi, without replacing a live server."""
+        widget, editor = self.current()
+        if widget is None:
+            return
+        path = editor.state.buffer.path
+        if not path or Path(path).suffix.casefold() != ".yid" or not Path(path).is_file():
+            return
+        # An automatically opened document must not invalidate other browser
+        # tabs by closing a server rooted elsewhere. The explicit RTL button
+        # remains available for that case.
+        if (self.local_browser is not None and
+                not Path(path).resolve().is_relative_to(self.local_browser.files.root)):
+            self.status.set("Yiddish keymap active; use RTL Browser to open this file outside the current browser root.")
+            return
+        self.edit_current_file_rtl()
 
     def edit_current_file_rtl(self):
         """Open the current saved file in native browser RTL editing."""
