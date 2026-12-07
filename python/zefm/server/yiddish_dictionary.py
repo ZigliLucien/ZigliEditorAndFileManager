@@ -44,6 +44,19 @@ def search(entries, term, field="all", mode="exact", limit=100):
     return (groups[0] + groups[1] + groups[2])[:limit]
 
 
+def lookup_results(term):
+    """Small read-only result for the RTL editor's inline popup."""
+    if len(term) > 200:
+        raise ValueError("Search term exceeds 200 characters")
+    entries = language_entries(default_lexicon_dir(), "yi")
+    matches = search(entries, term, "word", "exact", limit=20)
+    if not matches:
+        matches = search(entries, term, "roman", "exact", limit=20)
+    return {"installed": bool(entries), "matches": [
+        {key: row.get(key, "") for key in ("word", "roman", "data", "grammar")}
+        for row in matches]}
+
+
 def dictionary_page(term="", field="all", mode="exact"):
     if len(term) > 200:
         raise ValueError("Search term exceeds 200 characters")
