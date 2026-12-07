@@ -82,3 +82,14 @@ reliable enough for lexical import. Keep the local page-navigator HTML
 beside the original PDF and open it directly in the browser. It is
 independent of the editor's dictionary search. The dictionary data,
 PDF and page navigator are not bundled in the public repository.
+
+
+### Quick dictionary lookup
+
+In a Tk buffer with French selected under Language, place the cursor on a
+word (or select an expression) and press **Shift+Space**. The Language menu
+advertises the same accelerator. In a browser RTL editor, Shift+Space and
+**Look up word** display an in-page translation dialog. Escape or Close
+returns focus to the document without changing its contents. The full
+Yiddish dictionary remains available in a separate tab. Shift+Space is not
+intercepted in Tk buffers using System Default. Plain Space is unchanged.
