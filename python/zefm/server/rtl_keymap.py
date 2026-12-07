@@ -42,8 +42,36 @@ RTL_KEYMAP_JS = r"""
   }
   const lookup = document.getElementById("zefm-dictionary-lookup");
   if (lookup) {
-    lookup.addEventListener("click", () => {
+    const popup = document.createElement("dialog");
+    popup.setAttribute("aria-label", "Yiddish translation");
+    popup.style.cssText = "max-width:min(620px,90vw);max-height:70vh;overflow:auto;padding:1.2rem;border:1px solid #888;border-radius:8px";
+    const title = document.createElement("h3");
+    const output = document.createElement("div");
+    output.setAttribute("role", "status");
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close (Esc)";
+    const full = document.createElement("a");
+    full.target = "_blank";
+    full.rel = "noopener";
+    full.textContent = "Full dictionary";
+    const actions = document.createElement("p");
+    actions.append(close, "  ", full);
+    popup.append(title, output, actions);
+    document.body.append(popup);
+    let requestId = 0;
+    let savedStart = 0, savedEnd = 0;
+    close.addEventListener("click", () => popup.close());
+    popup.addEventListener("close", () => {
+      requestId++;
+      textarea.focus({preventScroll: true});
+      textarea.setSelectionRange(savedStart, savedEnd);
+    });
+    async function translateWord() {
+      if (popup.open) return;
       let start = textarea.selectionStart, end = textarea.selectionEnd;
+      savedStart = start;
+      savedEnd = end;
       const text = textarea.value;
       const isWord = c => !!c && /[\p{L}\p{M}\u05BE'-]/u.test(c);
       if (start === end) {
@@ -51,8 +79,62 @@ RTL_KEYMAP_JS = r"""
         while (end < text.length && isWord(text[end])) end++;
       }
       const term = text.slice(start, end).trim();
-      const url = "/dictionary?" + new URLSearchParams({q: term, field: "all", mode: "exact"});
-      window.open(url, "_blank", "noopener");
+      if (term.length > 200) return;
+      const url = "/dictionary?" + new URLSearchParams({q: term, field: "word", mode: "exact"});
+      if (typeof popup.showModal !== "function") {
+        window.open(url, "_blank", "noopener");
+        return;
+      }
+      full.href = url;
+      title.textContent = term || "Yiddish dictionary";
+      title.dir = "auto";
+      output.textContent = term ? "Looking up…" : "Place the cursor on a word or select an expression.";
+      popup.showModal();
+      close.focus();
+      if (!term) return;
+      const id = ++requestId;
+      try {
+        const response = await fetch("/dictionary-lookup?" + new URLSearchParams({q: term}));
+        if (!response.ok) throw new Error("Lookup failed");
+        const data = await response.json();
+        if (id !== requestId || !popup.open) return;
+        output.replaceChildren();
+        if (!data.installed) {
+          output.textContent = "No Yiddish dictionary installed.";
+        } else if (!data.matches.length) {
+          output.textContent = "No exact match. Try the full dictionary for other spellings.";
+        } else {
+          for (const row of data.matches) {
+            const heading = document.createElement("strong");
+            heading.dir = "rtl";
+            heading.lang = "yi";
+            heading.textContent = row.word;
+            const entry = document.createElement("p");
+            entry.append(heading, " — " + row.data);
+            if (row.roman || row.grammar) {
+              const note = document.createElement("small");
+              note.textContent = [row.roman, row.grammar].filter(Boolean).join(" · ");
+              entry.append(document.createElement("br"), note);
+            }
+            output.append(entry);
+          }
+          if (data.matches.length === 20) {
+            const note = document.createElement("small");
+            note.textContent = "First 20 matches; see the full dictionary for more.";
+            output.append(note);
+          }
+        }
+      } catch (_) {
+        if (id === requestId && popup.open) output.textContent = "Dictionary lookup failed. Try the full dictionary.";
+      }
+    }
+    lookup.addEventListener("click", translateWord);
+    textarea.addEventListener("keydown", event => {
+      if (event.code === "Space" && event.shiftKey && !event.altKey &&
+          !event.ctrlKey && !event.metaKey && !event.isComposing) {
+        event.preventDefault();
+        if (!event.repeat) translateWord();
+      }
     });
   }
   textarea.addEventListener("keydown", (event) => {
