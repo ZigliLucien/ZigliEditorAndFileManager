@@ -30,14 +30,28 @@ def default_lexicon_dir():
 
 
 def validate_record(entry):
-    if not isinstance(entry,dict) or set(entry) != {'lang','word','data'}:
-        raise ValueError('Dictionary record requires exactly lang, word, data')
-    if not all(isinstance(entry[field],str) for field in ('lang','word','data')):
-        raise ValueError('All dictionary fields must be Unicode text')
-    if not entry['word'].strip():
-        raise ValueError('Dictionary word must be nonempty')
-    language_code(entry['lang'])
-    return {field:entry[field] for field in ('lang','word','data')}
+    required = {"lang", "word", "data"}
+    optional = {"roman", "grammar", "annotations", "source_line", "source"}
+    if not isinstance(entry, dict) or not required <= entry.keys():
+        raise ValueError("Dictionary record requires lang, word, data")
+    if not all(isinstance(entry[field], str) for field in required):
+        raise ValueError("All basic dictionary fields must be Unicode text")
+    if not entry["word"].strip():
+        raise ValueError("Dictionary word must be nonempty")
+    code = language_code(entry["lang"])
+    extra = entry.keys() - required
+    if extra - optional or (extra and code != "yi"):
+        raise ValueError("Unexpected dictionary fields")
+    for field in ("roman", "grammar", "source"):
+        if field in entry and not isinstance(entry[field], str):
+            raise ValueError("Invalid dictionary metadata: " + field)
+    if "annotations" in entry and (not isinstance(entry["annotations"], list)
+            or not all(isinstance(v, str) for v in entry["annotations"])):
+        raise ValueError("Invalid annotations")
+    if "source_line" in entry and (type(entry["source_line"]) is not int
+            or entry["source_line"] < 1):
+        raise ValueError("Invalid source line")
+    return dict(entry)
 
 
 def read_export(source):
