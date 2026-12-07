@@ -45,3 +45,40 @@ On macOS, the operating system's Option-key handling may conflict with ZEFM Alt 
 ## Verification boundary
 
 The conversion pipeline is implemented and tested using representative UTF-8 records (French, Yiddish with combining marks, duplicate words, invalid exports), but **the complete historical MyISAM database has not yet been restored or migrated**. Thus the lexical dictionary UI will report no entry until the local conversion is performed. The GUI smoke tests run under Xvfb; run interactive checks on your Slackware and Mac installations.
+
+
+## Local French and Yiddish dictionaries
+
+The lexical importer also accepts the converted French-English dictionary
+and the Finkel/YidDict Yiddish dictionary prepared from user-supplied files.
+Install each separately, from the python directory:
+
+```sh
+python3 -m zefm.storage.import_legacy_dictionaries ~/Downloads/fr.jsonl
+python3 -m zefm.storage.import_legacy_dictionaries ~/Downloads/yi.jsonl
+```
+
+The importer refuses to overwrite existing language files. Preserve any
+existing dictionary before choosing an explicit replacement. No database
+server or additional Python packages are needed.
+
+French uses **Language → Search French Dictionary...** in the Tk editor.
+For Yiddish, open a saved .yid document in the browser RTL editor. Use
+**Look up word** to search selected text (or the word at the cursor) in
+a separate tab, or **Yiddish dictionary** to search independently. The
+search supports actual Yiddish letters, transliteration and English, with
+exact, prefix and contains modes. Vowel marks and Yiddish ligatures are
+normalized for matching only; the original entry remains unchanged.
+
+Yiddish records can carry optional validated fields: roman, grammar,
+annotations, source_line, source. Basic legacy records with lang, word,
+data continue to work. The Finkel conversion is provisional and does not
+expand all derived grammatical forms; inspect the original source
+details rather than treating all reconstructed spellings as authoritative.
+
+Weinreich's 1990 YIVO reprint is a complementary reference. The supplied
+412-page scan covers the English-Yiddish part; its Yiddish OCR is not
+reliable enough for lexical import. Keep the local page-navigator HTML
+beside the original PDF and open it directly in the browser. It is
+independent of the editor's dictionary search. The dictionary data,
+PDF and page navigator are not bundled in the public repository.
