@@ -461,6 +461,9 @@ class Window:
         widget.bind("<<Modified>>",lambda event,w=widget,e=editor:(self._changed(w,e), self.root.after_idle(lambda: self._draw_line_numbers(w))))
         widget.bind("<KeyRelease>", lambda event,w=widget:(self._status(w), self._draw_line_numbers(w), self._cursor_highlight(w)))
         widget.bind("<KeyPress>", self._vim_key)
+        from ..command_registry import DICTIONARY_LOOKUP
+        widget.bind("<" + DICTIONARY_LOOKUP.shortcut.replace("+", "-").replace("Space", "space") + ">",
+                    self._dictionary_lookup_key)
         widget.bind("<Tab>", self._mode_tab)
         widget.bind("<ButtonRelease-1>", lambda event,w=widget:(self._status(w), self._cursor_highlight(w)))
         # Prioritize native context clicks before Tk Text class bindings.
@@ -2971,6 +2974,7 @@ class Window:
             return
         dialog = tk.Toplevel(self.root)
         dialog.title("French–English dictionary")
+        dialog.transient(self.root)
         dialog.geometry("720x480")
         controls = ttk.Frame(dialog, padding=8)
         controls.pack(fill="x")
@@ -3013,6 +3017,14 @@ class Window:
         entry.focus_set()
         if initial:
             search()
+
+    def _dictionary_lookup_key(self, event):
+        # Only intercept Shift+Space in a language-enabled document.
+        # Widget binding runs before Tk's normal space insertion.
+        if self.buffer_languages.get(self.tabs.select(), "system") == "system":
+            return self._vim_key(event)
+        self.lookup_lexical_word()
+        return "break"
 
     def lookup_lexical_word(self):
         """Look up a selected/nearby word in the migrated legacy dictionary."""
@@ -3336,7 +3348,10 @@ class Window:
             language_menu.add_command(label=label,command=lambda lang=code:self.choose_language(lang))
         language_menu.add_separator()
         language_menu.add_command(label="Expand Dictionary Shortcut at Cursor",command=self.expand_dictionary_shortcut)
-        language_menu.add_command(label="Look Up Word in Dictionary...",command=self.lookup_lexical_word)
+        from ..command_registry import DICTIONARY_LOOKUP
+        language_menu.add_command(label=DICTIONARY_LOOKUP.label,
+                                  accelerator=DICTIONARY_LOOKUP.shortcut,
+                                  command=self.lookup_lexical_word)
         language_menu.add_command(label="Search French Dictionary...",command=self.search_french_dictionary)
         keymaps_menu=tk.Menu(language_menu,tearoff=False)
         keymaps_menu.add_command(label="System keyboard (off)",command=lambda:self.choose_keymap(None))
