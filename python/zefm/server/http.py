@@ -30,6 +30,7 @@ from .ical_export import export_ical
 from .calendar_pages import display_entry
 from .ical_import import parse_ics, import_page as ical_import_page, import_preview_page
 from .rtl_keymap import RTL_KEYMAP_JS, yiddish_keymap_json
+from .yiddish_dictionary import dictionary_page
 from .listing_view import listing_data, listing_shell
 from .listing_paging import paged_listing
 from .pdf_delivery import select_pdf, byte_range
@@ -535,6 +536,15 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                     data = (Path(__file__).resolve().parent / name).read_bytes()
                     self._send(200, data, ("text/css" if name.endswith(".css")
                                            else "text/javascript") + "; charset=utf-8")
+                elif parsed.path == "/dictionary":
+                    if set(args) - {"q", "field", "mode"}:
+                        raise BrowserError("Unexpected dictionary parameters")
+                    try:
+                        content = dictionary_page(args.get("q", ""), args.get("field", "all"),
+                                                  args.get("mode", "exact"))
+                    except (OSError, UnicodeError, ValueError) as exc:
+                        raise BrowserError("Dictionary: " + str(exc), 400) from exc
+                    self._send(200, page("Yiddish dictionary", content), allow_local_script=True)
                 elif parsed.path == "/rtl-keymap.js":
                     if args:
                         raise BrowserError("Unexpected script parameters")
@@ -966,7 +976,9 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
                                           if direction == "rtl" else '')
                     rtl_controls = (
                         '<p><label><input type="checkbox" id="zefm-yiddish-keymap" checked>'
-                        ' Enable original Yiddish Alt keymap</label></p>'
+                        ' Enable original Yiddish Alt keymap</label> '
+                        '<button type="button" id="zefm-dictionary-lookup">Look up word</button> '
+                        '<a href="/dictionary" target="_blank" rel="noopener">Yiddish dictionary</a></p>'
                         '<p><small>Alt+B = ב; Alt+Shift+I = אי. '
                         'Characters advance leftward; text is stored in logical Unicode order. '
                         'Uncheck to use the system keyboard.</small></p>'
