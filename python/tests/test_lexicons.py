@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from zefm.storage.lexicons import (language_code,default_lexicon_dir,read_export,
-                                 import_lexicons,lookup_lexicon)
+                                 import_lexicons,lookup_lexicon,language_entries,search_french)
 from zefm.storage.import_legacy_dictionaries import main
 
 
@@ -35,6 +35,34 @@ class LexiconTests(unittest.TestCase):
         self.assertEqual((target/'yi.jsonl').stat().st_mode & 0o777,0o600)
         with self.assertRaises(FileExistsError):import_lexicons(self.export,target)
         self.assertEqual(import_lexicons(self.export,target,overwrite=True),{'fr':3,'yi':1})
+
+    def test_french_search_variants_and_reverse(self):
+        entries = [
+            {"lang": "fr", "word": "coeur", "data": "heart"},
+            {"lang": "fr", "word": "été", "data": "summer"},
+            {"lang": "fr", "word": "ete", "data": "source variant"},
+            {"lang": "fr", "word": "après−midi", "data": "afternoon"},
+            {"lang": "fr", "word": "école", "data": "school, academy"},
+            {"lang": "fr", "word": "écolier", "data": "schoolboy"},
+        ]
+        def words(term, **options):
+            return [entry["word"] for entry in search_french(entries, term, **options)]
+        self.assertEqual(words("cœur"), ["coeur"])
+        self.assertEqual(words("été"), ["été", "ete"])
+        self.assertEqual(words("ete"), ["ete", "été"])
+        self.assertEqual(words("après-midi"), ["après−midi"])
+        self.assertEqual(words("ecol", prefix=True), ["école", "écolier"])
+        self.assertEqual(words("school", reverse=True), ["école"])
+        self.assertEqual(words("school", reverse=True, prefix=True), ["école", "écolier"])
+        self.assertEqual(words("school", reverse=True, prefix=True, limit=1), ["école"])
+        self.assertEqual(words(" "), [])
+        self.export.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in entries),
+                               encoding="utf-8")
+        target = self.root / "store"
+        import_lexicons(self.export, target)
+        self.assertEqual(language_entries(target, "fr"), entries)
+        self.assertEqual(lookup_lexicon(target, "fr", "cœur"), ["heart"])
+        self.assertEqual(lookup_lexicon(target, "fr", "été"), ["summer"])
 
     def test_dry_run(self):
         target=self.root/'store'
