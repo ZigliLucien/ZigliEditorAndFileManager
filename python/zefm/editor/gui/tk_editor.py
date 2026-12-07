@@ -44,7 +44,7 @@ from ..interface_settings import read_interface, write_interface, DEFAULT_INTERF
 from ..language_tools import LANGUAGES, language_dictionary, expand_suffix
 from ..legacy_keymaps import read_keymap,translation
 from ..keymap_view import mapping_rows, mapping_text
-from ...storage.lexicons import default_lexicon_dir, lookup_lexicon
+from ...storage.lexicons import default_lexicon_dir, lookup_lexicon, language_entries, search_french
 from ...storage.word_notes import WordNotes, word_at
 from ..tp_editor import TPEditor
 from ..shortcut_config import load_menus
@@ -2957,6 +2957,63 @@ class Window:
         refresh()
         search.focus_set()
 
+    def search_french_dictionary(self, initial=""):
+        """Search the local French-English lexicon without modifying a document."""
+        try:
+            entries = language_entries(default_lexicon_dir(), "fr")
+        except (OSError, UnicodeError, ValueError) as exc:
+            messagebox.showerror("French dictionary", str(exc), parent=self.root)
+            return
+        if not entries:
+            messagebox.showinfo("French dictionary",
+                "Install fr.jsonl with the dictionary importer first. "
+                "See DICTIONARY_MIGRATION.md.", parent=self.root)
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("French–English dictionary")
+        dialog.geometry("720x480")
+        controls = ttk.Frame(dialog, padding=8)
+        controls.pack(fill="x")
+        query = tk.StringVar(value=initial)
+        entry = ttk.Entry(controls, textvariable=query)
+        entry.pack(side="left", fill="x", expand=True)
+        direction = tk.StringVar(value="French → English")
+        combo = ttk.Combobox(controls, textvariable=direction, state="readonly",
+                             values=("French → English", "English → French"), width=19)
+        combo.pack(side="left", padx=5)
+        prefix = tk.BooleanVar(value=False)
+        ttk.Checkbutton(dialog, text="Include words beginning with search term",
+                        variable=prefix).pack(anchor="w", padx=8)
+        status = tk.StringVar(value=f"{len(entries):,} dictionary entries")
+        ttk.Label(dialog, textvariable=status).pack(anchor="w", padx=8, pady=4)
+        area = ttk.Frame(dialog, padding=8)
+        area.pack(fill="both", expand=True)
+        results = tk.Text(area, wrap="word", font=self.editor_font, state="disabled")
+        bar = ttk.Scrollbar(area, command=results.yview)
+        results.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        results.pack(side="left", fill="both", expand=True)
+        results.tag_configure("headword", foreground="#245a9e")
+        def search(event=None):
+            matches = search_french(entries, query.get(),
+                reverse=direction.get() == "English → French", prefix=prefix.get())
+            results.configure(state="normal")
+            results.delete("1.0", "end")
+            for row in matches:
+                results.insert("end", row["word"], "headword")
+                results.insert("end", " — " + row["data"] + "\n\n")
+            results.configure(state="disabled")
+            status.set(f"{len(matches)} results" + (" (first 100)" if len(matches) == 100 else ""))
+            return "break"
+        ttk.Button(controls, text="Search", command=search).pack(side="right")
+        ttk.Button(dialog, text="Close", command=dialog.destroy).pack(pady=6)
+        entry.bind("<Return>", search)
+        combo.bind("<<ComboboxSelected>>", search)
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+        entry.focus_set()
+        if initial:
+            search()
+
     def lookup_lexical_word(self):
         """Look up a selected/nearby word in the migrated legacy dictionary."""
         tab=self.tabs.select()
@@ -2976,6 +3033,8 @@ class Window:
         if not term:
             self.status.set('Select a word or position the cursor within one')
             return
+        if language == "fr":
+            return self.search_french_dictionary(term)
         try:definitions=lookup_lexicon(default_lexicon_dir(),language,term)
         except (OSError,UnicodeError,ValueError) as exc:
             messagebox.showerror('Dictionary',str(exc),parent=self.root)
@@ -3278,6 +3337,7 @@ class Window:
         language_menu.add_separator()
         language_menu.add_command(label="Expand Dictionary Shortcut at Cursor",command=self.expand_dictionary_shortcut)
         language_menu.add_command(label="Look Up Word in Dictionary...",command=self.lookup_lexical_word)
+        language_menu.add_command(label="Search French Dictionary...",command=self.search_french_dictionary)
         keymaps_menu=tk.Menu(language_menu,tearoff=False)
         keymaps_menu.add_command(label="System keyboard (off)",command=lambda:self.choose_keymap(None))
         keymaps_menu.add_separator()
