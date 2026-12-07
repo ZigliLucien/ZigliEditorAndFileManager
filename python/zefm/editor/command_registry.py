@@ -8,6 +8,8 @@ class Command:
     label: str
     shortcut: str | None
 
+DICTIONARY_LOOKUP = Command("Look Up Word in Dictionary...", "Shift+Space")
+
 MENUS = {
  "File": [Command(a,b) for a,b in zip(
  ["Open","Save","Save As","Revert Buffer","Print","Quit","Insert File Template"],
