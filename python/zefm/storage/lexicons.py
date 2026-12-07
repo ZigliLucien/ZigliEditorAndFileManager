@@ -8,6 +8,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 from pathlib import Path
 
 _LANGUAGE_ALIASES = {'french': 'fr', 'fr': 'fr', 'yiddish': 'yi', 'yi': 'yi'}
@@ -86,16 +87,67 @@ def import_lexicons(source, output_dir=None, *, overwrite=False, dry_run=False):
     return counts
 
 
+def french_search_key(text, *, accents=True):
+    """Search spelling only; never modify dictionary records."""
+    text = unicodedata.normalize("NFC", text).casefold()
+    text = text.translate(str.maketrans({"−": "-", "‐": "-", "‑": "-",
+                                         "’": "'", "œ": "oe", "æ": "ae"}))
+    if not accents:
+        text = "".join(c for c in unicodedata.normalize("NFD", text)
+                       if not unicodedata.combining(c))
+    return " ".join(text.split())
+
+
+def language_entries(directory, language):
+    """Load a single installed language, checking each record's language."""
+    code = language_code(language)
+    source = Path(directory).expanduser() / f"{code}.jsonl"
+    if not source.exists():
+        return []
+    records = list(read_export(source))
+    if any(language_code(entry["lang"]) != code for entry in records):
+        raise ValueError(f"Unexpected language in {source}")
+    return records
+
+
+def search_french(entries, term, *, reverse=False, prefix=False, limit=100):
+    """Exact matches first, then spelling variants; optional prefix search.
+
+    English search uses the supplied comma-separated glosses, not a new
+    independently authored English-French dictionary.
+    """
+    if not 1 <= limit <= 1000:
+        raise ValueError("Invalid search limit")
+    if not term.strip():
+        return []
+    exact = french_search_key(term)
+    folded = french_search_key(term, accents=False)
+    groups = [[], [], []]
+    for entry in entries:
+        values = entry["data"].split(",") if reverse else [entry["word"]]
+        keys = [french_search_key(value) for value in values]
+        if exact in keys:
+            group = 0
+        elif any(french_search_key(key, accents=False) == folded for key in keys):
+            group = 1
+        elif prefix and any(french_search_key(key, accents=False).startswith(folded)
+                            for key in keys):
+            group = 2
+        else:
+            continue
+        if len(groups[group]) < limit:
+            groups[group].append(entry)
+    return (groups[0] + groups[1] + groups[2])[:limit]
+
+
 def lookup_lexicon(directory, language, word):
-    """Exact-word lookup, case-insensitive for Latin text; no SQL dependency."""
-    code=language_code(language)
-    if not isinstance(word,str) or not word.strip():return []
-    source=Path(directory).expanduser()/f'{code}.jsonl'
-    if not source.exists():return []
-    found=[]
-    for entry in read_export(source):
-        if language_code(entry['lang']) != code:
-            raise ValueError(f'Unexpected language in {source}')
-        if entry['word'].casefold()==word.casefold():
-            found.append(entry['data'])
-    return found
+    """Exact-word lookup; French spelling variants only if no exact result."""
+    code = language_code(language)
+    if not isinstance(word, str) or not word.strip():
+        return []
+    entries = language_entries(directory, code)
+    found = [entry["data"] for entry in entries
+             if entry["word"].casefold() == word.casefold()]
+    if found or code != "fr":
+        return found
+    return [entry["data"] for entry in search_french(entries, word, limit=100)]
