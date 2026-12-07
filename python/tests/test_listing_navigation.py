@@ -136,6 +136,40 @@ class NavigationBrowserTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn('id="zefm-yiddish-keymap"', html)
 
+    def test_yiddish_dictionary_and_rtl_lookup(self):
+        import json
+        from unittest.mock import patch
+        from zefm.storage.lexicons import import_lexicons
+        lexicon = self.root / "lexicon"
+        source = self.root / "export.jsonl"
+        rows = [
+            {"lang": "yi", "word": "בוך", "roman": "bukh", "data": "book",
+             "grammar": "/N", "annotations": ["n"], "source_line": 7,
+             "source": "<example>"},
+            {"lang": "yi", "word": "מאַמע", "roman": "mame", "data": "mother"},
+            {"lang": "yi", "word": "װײן", "roman": "veyn", "data": "wine"},
+        ]
+        source.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                          encoding="utf-8")
+        self.assertEqual(import_lexicons(source, lexicon), {"yi": 3})
+        (self.root / "Sub" / "diary.yid").write_text("בוך", encoding="utf-8")
+        with patch("zefm.server.yiddish_dictionary.default_lexicon_dir", return_value=lexicon):
+            for query, word in (("בוך", "בוך"), ("bukh", "בוך"), ("book", "בוך"),
+                                ("מאמע", "מאַמע"), ("וויין", "װײן")):
+                status, html = self.get("/dictionary?" + urlencode({"q": query}))
+                self.assertEqual(status, 200, html)
+                self.assertIn(f'>{word}</td>', html)
+            status, html = self.get("/dictionary?q=book")
+            self.assertIn("&lt;example&gt;", html)
+            self.assertNotIn("<example>", html)
+            self.assertEqual(self.get("/dictionary?field=invalid")[0], 400)
+            self.assertEqual(self.get("/dictionary?path=../secret")[0], 400)
+        status, html = self.get("/edit?path=Sub/diary.yid")
+        self.assertEqual(status, 200)
+        self.assertIn('id="zefm-dictionary-lookup"', html)
+        self.assertIn('href="/dictionary"', html)
+        self.assertEqual((self.root / "Sub" / "diary.yid").read_text(encoding="utf-8"), "בוך")
+
     def test_independent_edit_sessions(self):
         import hashlib
         other = self.root / "Sub" / "other.txt"
