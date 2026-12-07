@@ -40,6 +40,21 @@ RTL_KEYMAP_JS = r"""
     return Object.prototype.hasOwnProperty.call(punctuation, code)
       ? punctuation[code] : null;
   }
+  const lookup = document.getElementById("zefm-dictionary-lookup");
+  if (lookup) {
+    lookup.addEventListener("click", () => {
+      let start = textarea.selectionStart, end = textarea.selectionEnd;
+      const text = textarea.value;
+      const isWord = c => !!c && /[\p{L}\p{M}\u05BE'-]/u.test(c);
+      if (start === end) {
+        while (start > 0 && isWord(text[start - 1])) start--;
+        while (end < text.length && isWord(text[end])) end++;
+      }
+      const term = text.slice(start, end).trim();
+      const url = "/dictionary?" + new URLSearchParams({q: term, field: "all", mode: "exact"});
+      window.open(url, "_blank", "noopener");
+    });
+  }
   textarea.addEventListener("keydown", (event) => {
     if (!enabled.checked || !event.altKey || event.ctrlKey ||
         event.metaKey || event.isComposing) return;
