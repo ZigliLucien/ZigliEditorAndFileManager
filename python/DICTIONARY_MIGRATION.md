@@ -93,3 +93,17 @@ advertises the same accelerator. In a browser RTL editor, Shift+Space and
 returns focus to the document without changing its contents. The full
 Yiddish dictionary remains available in a separate tab. Shift+Space is not
 intercepted in Tk buffers using System Default. Plain Space is unchanged.
+
+### Extended morphological lookup
+
+Shift+Space and exact Yiddish dictionary searches show possible headwords
+separately from direct matches. The lookup checks Finkel verb and noun
+codes (including recorded infinitives, participles and irregular plurals),
+regular endings, and internal ge/tsu after common separable prefixes.
+A full compound found in the lexicon takes precedence over a base verb;
+a base verb alone is explicitly marked because its compound may have an
+idiomatic meaning. This is a conservative rule-based suggestion facility,
+not a complete morphological analyzer. Phonetic code conversion covers
+only simple forms, not all explicit spelling markup. French exact lookup
+also offers possible infinitives and singular forms, separately from
+ordinary dictionary matches. No dictionary data or document is modified.
