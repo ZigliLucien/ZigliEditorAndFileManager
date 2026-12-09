@@ -2328,6 +2328,72 @@ class Window:
     def insert_markdown_markup(self, kind):
         self._insert_markup("markdown", kind)
 
+    def insert_latex_markup(self, kind, name=None):
+        """Insert a source template or wrap selected text, as one undo step."""
+        from ..latex_insert import latex_environment, latex_definition
+        widget, _ = self.current()
+        if widget is None:
+            return
+        tab = self.tabs.select()
+        if self.buffer_modes[tab].name != "latex":
+            self.status.set("Insertion requires LaTeX mode")
+            return
+        ranges = widget.tag_ranges("sel")
+        start, end = (str(ranges[0]), str(ranges[1])) if ranges else (
+            widget.index("insert"), widget.index("insert"))
+        selected = widget.get(start, end)
+        if name is None:
+            name = simpledialog.askstring(
+                "LaTeX insertion",
+                "Macro name (e.g. RR):" if kind.endswith("command") else "Environment name:",
+                parent=self.root)
+            if name is None:
+                return
+            name = name.strip()
+        try:
+            if kind == "environment":
+                argument = ""
+                if name in ("tabular", "array", "figure", "table", "custom"):
+                    argument = simpledialog.askstring(
+                        "Environment argument", "Optional arguments (e.g. {cc} or [htbp]):",
+                        initialvalue="{cc}" if name in ("tabular", "array") else "",
+                        parent=self.root)
+                    if argument is None:
+                        return
+                value, cursor = latex_environment(name, selected, argument)
+            else:
+                nargs = 0
+                title = ""
+                if kind == "newtheorem":
+                    title = simpledialog.askstring("Theorem title", "Printed title:",
+                                                   initialvalue=name.capitalize(), parent=self.root)
+                    if title is None:
+                        return
+                    # A theorem declaration does not have a selected body.
+                    if selected:
+                        self.status.set("Clear selection before inserting a theorem declaration")
+                        return
+                else:
+                    nargs = simpledialog.askinteger("LaTeX arguments", "Number of arguments (0–9):",
+                                                     initialvalue=0, minvalue=0, maxvalue=9,
+                                                     parent=self.root)
+                    if nargs is None:
+                        return
+                value, cursor = latex_definition(kind, name, nargs, selected, title)
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        widget.edit_separator()
+        widget.replace(start, end, value)
+        widget.edit_separator()
+        widget.tag_remove("sel", "1.0", "end")
+        widget.mark_set("insert", f"{start} + {cursor} chars")
+        widget.see("insert")
+        widget.focus_set()
+        self._status(widget)
+        if kind != "environment":
+            self.status.set("LaTeX definition inserted at cursor; check preamble placement")
+
     def insert_html_markup(self, kind):
         self._insert_markup("html", kind)
 
@@ -3278,6 +3344,8 @@ class Window:
                         self.root.bind_all(mac,lambda event,name=item.label:self._key(event,name))
             if group == "LaTeX":
                 menu.add_separator()
+                self._add_latex_insert_menu(menu)
+                menu.add_separator()
                 menu.add_command(label="Set LaTeX Master...",
                                  command=self.set_latex_master)
                 menu.add_command(label="Clear LaTeX Master",
@@ -3828,6 +3896,26 @@ class Window:
                          command=self._clear_recent_files,
                          state="normal" if self.recent_files.entries else "disabled")
 
+    def _add_latex_insert_menu(self, menu):
+        from ..latex_insert import ENVIRONMENTS
+        insert = tk.Menu(menu, tearoff=False)
+        environments = tk.Menu(insert, tearoff=False)
+        for name in ENVIRONMENTS:
+            environments.add_command(label=name,
+                                     command=lambda n=name: self.insert_latex_markup("environment", n))
+        environments.add_separator()
+        environments.add_command(label="Custom Environment...",
+                                 command=lambda: self.insert_latex_markup("environment"))
+        insert.add_cascade(label="Environment", menu=environments)
+        insert.add_separator()
+        for kind, label in (("newcommand", "New Macro (newcommand)..."),
+                            ("renewcommand", "Redefine Macro (renewcommand)..."),
+                            ("providecommand", "Provide Macro..."),
+                            ("newenvironment", "Define Environment..."),
+                            ("newtheorem", "Define Theorem...")):
+            insert.add_command(label=label, command=lambda k=kind: self.insert_latex_markup(k))
+        menu.add_cascade(label="Insert LaTeX", menu=insert)
+
     def _add_html_insert_menu(self, menu):
         from ..markup_tags import HTML_ITEMS
         insert = tk.Menu(menu, tearoff=False)
@@ -3868,6 +3956,7 @@ class Window:
             command("Go to Matching Delimiter",
                     lambda: self.action("Go to Matching LaTeX Delimiter"))
         elif name == "latex":
+            self._add_latex_insert_menu(tools)
             command("Compile LaTeX (F4)", lambda: self.action("Compile"))
             command("LaTeX Document Outline...",
                     lambda: self.action("LaTeX Document Outline"))
