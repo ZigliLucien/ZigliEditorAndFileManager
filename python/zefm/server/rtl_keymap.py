@@ -101,27 +101,39 @@ RTL_KEYMAP_JS = r"""
         output.replaceChildren();
         if (!data.installed) {
           output.textContent = "No Yiddish dictionary installed.";
-        } else if (!data.matches.length) {
-          output.textContent = "No exact match. Try the full dictionary for other spellings.";
         } else {
-          for (const row of data.matches) {
+          const suggestions = data.suggestions || [];
+          if (!data.matches.length && !suggestions.length) {
+            output.textContent = "No match. Try the full dictionary for other spellings.";
+          }
+          function render(row) {
             const heading = document.createElement("strong");
             heading.dir = "rtl";
             heading.lang = "yi";
             heading.textContent = row.word;
             const entry = document.createElement("p");
             entry.append(heading, " — " + row.data);
-            if (row.roman || row.grammar) {
+            const notes = [row.roman, row.grammar, row.reason].filter(Boolean);
+            if (notes.length) {
               const note = document.createElement("small");
-              note.textContent = [row.roman, row.grammar].filter(Boolean).join(" · ");
+              note.textContent = notes.join(" · ");
               entry.append(document.createElement("br"), note);
             }
             output.append(entry);
           }
+          for (const row of data.matches) render(row);
           if (data.matches.length === 20) {
             const note = document.createElement("small");
             note.textContent = "First 20 matches; see the full dictionary for more.";
             output.append(note);
+          }
+          if (suggestions.length) {
+            const label = document.createElement("h4");
+            label.textContent = "Possible dictionary headwords";
+            const warning = document.createElement("small");
+            warning.textContent = "Suggested roots, not confirmed translations of the original form.";
+            output.append(label, warning);
+            for (const row of suggestions) render(row);
           }
         }
       } catch (_) {
