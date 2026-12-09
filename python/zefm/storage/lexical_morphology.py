@@ -56,7 +56,7 @@ def _verb_forms(row):
         converted = roman_key(code)
         if converted:
             forms.add(converted)
-    if "/T" in grammar.split("/V", 1)[1]:
+    if "T" in grammar.split("/"):
         forms.add(_GE + stem + ("" if stem.endswith("ט") else "ט"))
     # A separate tsu in an infinitive is not part of the dictionary stem.
     return forms
@@ -100,9 +100,16 @@ def suggest_yiddish(entries, term, limit=20):
             add(verbs[whole], "Possible compound verb with internal גע/צו removed")
         candidates = verbs.get(rest, []) + (verbs.get(core, []) if marker else [])
         for row in candidates:
-            combined = prefix + yi_key(row["word"])
-            add(direct[combined], "Possible complete compound verb")
-            add(verbs[combined], "Possible complete compound verb")
+            stem = yi_key(row["word"])
+            infinitives = [stem, stem + "נ", stem + "ענ"]
+            for code in re.findall(r"/V([^/]+)", row.get("grammar", "")):
+                converted = roman_key(code)
+                if converted and converted not in infinitives:
+                    infinitives.append(converted)
+            for form in infinitives:
+                combined = prefix + form
+                add(direct[combined], "Possible complete compound verb")
+                add(verbs[combined], "Possible complete compound verb")
             bases.append(row)
     add(bases, "Underlying verb only; compound meaning may differ")
     # Plural/adjectival endings and regular infinitives in the legacy data.
