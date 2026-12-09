@@ -5,6 +5,7 @@ import unicodedata
 from urllib.parse import urlencode
 
 from ..storage.lexicons import default_lexicon_dir, language_entries
+from ..storage.lexical_morphology import suggest_yiddish
 from .rtl_keymap import yiddish_keymap_json
 
 _LIGATURES = str.maketrans({"װ": "וו", "ױ": "וי", "ײ": "יי", "־": "-", "−": "-"})
@@ -52,9 +53,12 @@ def lookup_results(term):
     matches = search(entries, term, "word", "exact", limit=20)
     if not matches:
         matches = search(entries, term, "roman", "exact", limit=20)
-    return {"installed": bool(entries), "matches": [
-        {key: row.get(key, "") for key in ("word", "roman", "data", "grammar")}
-        for row in matches]}
+    def compact(row):
+        return {key: row.get(key, "") for key in ("word", "roman", "data", "grammar")}
+    suggestions = suggest_yiddish(entries, term, limit=12)
+    return {"installed": bool(entries), "matches": [compact(row) for row in matches],
+            "suggestions": [dict(compact(row), reason=reason)
+                            for row, reason in suggestions]}
 
 
 def dictionary_page(term="", field="all", mode="exact"):
@@ -89,10 +93,20 @@ def dictionary_page(term="", field="all", mode="exact"):
     if not term.strip():
         return "".join(body) + 'Enter a word or English gloss.</p>'
     body.append(f'{len(matches)} results{" (first 100 maximum)" if len(matches) == 100 else ""}.</p>')
+    suggestions = suggest_yiddish(entries, term) if field in ("all", "word") and mode == "exact" else []
     if not matches:
         href = "/dictionary?" + urlencode({"q": term, "field": field, "mode": "contains"})
-        return "".join(body) + f'<p>No match. <a href="{escape(href, quote=True)}">Try contains search</a>.</p>'
-    body.append('<table><thead><tr><th>Yiddish</th><th>Transliteration</th><th>English / notes</th></tr></thead><tbody>')
+        body.append(f'<p>No exact match. <a href="{escape(href, quote=True)}">Try contains search</a>.</p>')
+    if suggestions:
+        body.append('<h3>Possible dictionary headwords</h3><p>Suggestions are not confirmed translations of the original form.</p><ul>')
+        for row, reason in suggestions:
+            href = "/dictionary?" + urlencode({"q": row["word"], "field": "word", "mode": "exact"})
+            body.append(f'<li><a lang="yi" dir="rtl" href="{escape(href, quote=True)}">{escape(row["word"])}</a>'
+                        f' — {escape(row["data"])} <small>({escape(reason)})</small></li>')
+        body.append('</ul>')
+    if not matches:
+        return "".join(body)
+    body.append('<h3>Dictionary matches</h3><table><thead><tr><th>Yiddish</th><th>Transliteration</th><th>English / notes</th></tr></thead><tbody>')
     for row in matches:
         metadata = " ".join([row.get("grammar", ""), *row.get("annotations", [])]).strip()
         source = row.get("source", "")
