@@ -2999,15 +2999,27 @@ class Window:
         results.pack(side="left", fill="both", expand=True)
         results.tag_configure("headword", foreground="#245a9e")
         def search(event=None):
+            from ...storage.lexical_morphology import suggest_french
+            reverse = direction.get() == "English → French"
             matches = search_french(entries, query.get(),
-                reverse=direction.get() == "English → French", prefix=prefix.get())
+                reverse=reverse, prefix=prefix.get())
+            identities = {(row["word"], row["data"]) for row in matches}
+            suggestions = [(row, reason) for row, reason in
+                           suggest_french(entries, query.get())
+                           if (row["word"], row["data"]) not in identities] if not reverse and not prefix.get() else []
             results.configure(state="normal")
             results.delete("1.0", "end")
             for row in matches:
                 results.insert("end", row["word"], "headword")
                 results.insert("end", " — " + row["data"] + "\n\n")
+            if suggestions:
+                results.insert("end", "Possible dictionary headwords (not confirmed translations)\n\n")
+                for row, reason in suggestions:
+                    results.insert("end", row["word"], "headword")
+                    results.insert("end", " — " + row["data"] + " (" + reason + ")\n\n")
             results.configure(state="disabled")
-            status.set(f"{len(matches)} results" + (" (first 100)" if len(matches) == 100 else ""))
+            status.set(f"{len(matches)} results; {len(suggestions)} suggestions" +
+                       (" (first 100 matches)" if len(matches) == 100 else ""))
             return "break"
         ttk.Button(controls, text="Search", command=search).pack(side="right")
         ttk.Button(dialog, text="Close", command=dialog.destroy).pack(pady=6)
