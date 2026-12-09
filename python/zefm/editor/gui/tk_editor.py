@@ -2342,7 +2342,8 @@ class Window:
         start, end = (str(ranges[0]), str(ranges[1])) if ranges else (
             widget.index("insert"), widget.index("insert"))
         selected = widget.get(start, end)
-        if name is None:
+        custom = name is None
+        if custom:
             name = simpledialog.askstring(
                 "LaTeX insertion",
                 "Macro name (e.g. RR):" if kind.endswith("command") else "Environment name:",
@@ -2353,7 +2354,7 @@ class Window:
         try:
             if kind == "environment":
                 argument = ""
-                if name in ("tabular", "array", "figure", "table", "custom"):
+                if custom or name in ("tabular", "array", "figure", "table"):
                     argument = simpledialog.askstring(
                         "Environment argument", "Optional arguments (e.g. {cc} or [htbp]):",
                         initialvalue="{cc}" if name in ("tabular", "array") else "",
