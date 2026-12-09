@@ -67,12 +67,28 @@ def suggest_yiddish(entries, term, limit=20):
     query = yi_key(term.strip())
     if not re.fullmatch("[א-ת]+", query) or len(query) < 3 or len(query) > 80:
         return []
-    direct, verbs = defaultdict(list), defaultdict(list)
+    direct, verbs, nouns = defaultdict(list), defaultdict(list), defaultdict(list)
     for row in entries:
         key = yi_key(row["word"])
         direct[key].append(row)
         for form in _verb_forms(row):
             verbs[form].append(row)
+        grammar = row.get("grammar", "")
+        if re.fullmatch("[א-ת]+", key) and len(key) >= 2:
+            codes = grammar.split("/")
+            # /N and /S are regular plural classes. /X carries explicit
+            # nonregular forms, e.g. bukh/Xbikher and tog/Xteg.
+            forms = set()
+            if "N" in codes:
+                forms.update((key + "נ", key + "ענ"))
+            if "S" in codes:
+                forms.add(key + "ס")
+            for code in re.findall(r"/X([^/]+)", grammar):
+                converted = roman_key(code)
+                if converted:
+                    forms.add(converted)
+            for form in forms:
+                nouns[form].append(row)
     result, seen = [], set()
     def add(rows, reason):
         for row in rows:
@@ -112,6 +128,7 @@ def suggest_yiddish(entries, term, limit=20):
                 add(verbs[combined], "Possible complete compound verb")
             bases.append(row)
     add(bases, "Underlying verb only; compound meaning may differ")
+    add(nouns[query], "Possible noun form (recorded or regular plural)")
     # Plural/adjectival endings and regular infinitives in the legacy data.
     # Only suggest attested dictionary entries and do not strip arbitrary infixes.
     for suffix in ("ערס", "ער", "עס", "ען", "ים", "ות", "סט", "טע", "נ", "ס", "ע", "ט"):
