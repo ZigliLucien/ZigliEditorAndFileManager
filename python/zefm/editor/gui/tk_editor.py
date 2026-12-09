@@ -3839,6 +3839,12 @@ class Window:
             messagebox.showerror("Revert Buffer failed", str(exc),
                                  parent=self.root)
             return False
+        # Preserve live editing position, not the position at the last Save.
+        # Map the visible top line as well as the caret if disk edits shifted them.
+        from ..reload_position import reload_positions
+        caret, top = reload_positions(current, loaded.text,
+                                      (widget.index("insert"), widget.index("@0,0")))
+        x_fraction = widget.xview()[0]
         # Do not modify any editor text until the disk read succeeds.
         widget.delete("1.0", "end")
         widget.insert("1.0", loaded.text)
@@ -3856,8 +3862,13 @@ class Window:
         self.tabs.tab(tab, text=Path(loaded.path).name)
         self._update_title(widget, editor)
         self._check_external_changes()
+        widget.mark_set("insert", caret)
+        widget.yview(top)
+        widget.xview_moveto(x_fraction)
+        widget.see("insert")
+        self._draw_line_numbers(widget)
         self._status(widget)
-        self.status.set(f"Reverted buffer: {Path(path).name} (last saved version)")
+        self.status.set(f"Reloaded {Path(path).name} — line {widget.index('insert').split('.')[0]}")
         widget.focus_set()
         return True
 
