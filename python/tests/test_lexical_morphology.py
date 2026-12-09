@@ -11,7 +11,8 @@ class MorphologyTests(unittest.TestCase):
             {"word": "שרײַב", "roman": "shrayb", "grammar": "/V/Bgeshribn", "data": "write"},
             {"word": "גײ", "roman": "gey", "grammar": "/Vgeyn/Bgegangen", "data": "go"},
             {"word": "מאַך", "roman": "makh", "grammar": "/V/T", "data": "make"},
-            {"word": "בוך", "data": "book"},
+            {"word": "בוך", "grammar": "/Xbikher", "data": "book"},
+            {"word": "טאָג", "grammar": "/Xteg", "data": "day"},
         ]
         def results(query):
             return [(row["word"], reason) for row, reason in suggest_yiddish(entries, query)]
@@ -24,6 +25,8 @@ class MorphologyTests(unittest.TestCase):
         self.assertIn("מאַך", [word for word, _ in results("מאַכסט")])
         self.assertEqual(results("xyz"), [])
         self.assertEqual(results("בוך"), [])
+        self.assertIn("בוך", [word for word, _ in results("ביכער")])
+        self.assertIn("טאָג", [word for word, _ in results("טעג")])
         self.assertEqual(results("אויפֿגעשטאַנען"), results("אויפגעשטאנען"))
 
     def test_french_inflection_and_spelling(self):
