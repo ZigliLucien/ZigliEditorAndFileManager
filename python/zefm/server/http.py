@@ -1,4 +1,4 @@
-"""Loopback-only ZEFM browser/file manager.
+"""Local ZEFM browser/file manager; optional authenticated HTTPS LAN mode.
 
 Run: python3 -m zefm.server.http --root ~/Documents
 The HTTP form is a local quick editor, not a network/FTP service.
@@ -77,7 +77,7 @@ def page(title: str, body: str) -> bytes:
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>"
             + escape(title) + " — ZEFM</title>" + _STYLE
             + '<link rel="stylesheet" href="/math.css"></head><body class="zefm-local-page">'
-            + body + "<hr><small>ZEFM local browser · UTF-8 · loopback only</small></body></html>").encode("utf-8")
+            + body + "<hr><small>ZEFM browser · UTF-8</small></body></html>").encode("utf-8")
 
 
 def note_version(record) -> str:
@@ -86,7 +86,7 @@ def note_version(record) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, open_in_editor=None, file_in_use=None, file_saved=None, calendar_path=None):
+def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, open_in_editor=None, file_in_use=None, file_saved=None, calendar_path=None, lan_host=None, password_auth=None):
     note_lock=threading.RLock()
     database_lock = threading.RLock()
     diary = CalendarDiary(calendar_path)
@@ -163,7 +163,20 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
 
         def _host_ok(self):
             host = self.headers.get("Host", "")
+            if lan_host is not None:
+                return host == f"{lan_host}:{bound_port()}"
             return host in {f"127.0.0.1:{bound_port()}", f"localhost:{bound_port()}"}
+
+        def _authorized(self):
+            if password_auth is None:
+                return True
+            if password_auth.accepts(self.headers.get("Authorization", "")):
+                return True
+            self._send(401, b"ZEFM authentication required", "text/plain; charset=utf-8",
+                       extra={"WWW-Authenticate": 'Basic realm="ZEFM LAN", charset="UTF-8"',
+                              "Connection": "close"})
+            self.close_connection = True
+            return False
 
         def _params(self, body: str, allow_columns=False) -> dict[str, str]:
             try:
@@ -258,6 +271,8 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
             try:
                 if not self._host_ok():
                     raise BrowserError("Invalid Host header", 403)
+                if not self._authorized():
+                    return
                 parsed = urlsplit(self.path)
                 if not permitted("GET", parsed.path):
                     raise BrowserError("Unknown route", 404)
@@ -1083,6 +1098,8 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
             try:
                 if not self._host_ok():
                     raise BrowserError("Invalid Host header", 403)
+                if not self._authorized():
+                    return
                 if not permitted("POST", urlsplit(self.path).path):
                     raise BrowserError("Unknown route", 404)
                 if self.headers.get("Content-Type", "").split(";", 1)[0].strip() != "application/x-www-form-urlencoded":
@@ -1454,17 +1471,34 @@ def make_handler(files: LocalFiles, token: str, bound_port, notes_path=None, ope
 
 
 class BrowserServer:
-    def __init__(self, root: str, port: int = 0, notes_path=None, open_in_editor=None, file_in_use=None, file_saved=None, calendar_path=None):
+    def __init__(self, root: str, port: int = 0, notes_path=None, open_in_editor=None, file_in_use=None, file_saved=None, calendar_path=None, *, lan_host=None, password_auth=None, tls=None):
+        if lan_host is not None:
+            from .lan_security import lan_address
+            lan_host = lan_address(lan_host)
+            if password_auth is None or tls is None:
+                raise ValueError("LAN requires password authentication and TLS")
+        elif password_auth is not None or tls is not None:
+            raise ValueError("Use LAN mode for TLS/password options")
+        self.lan_host = lan_host
         self.files = LocalFiles(root)
         self.token = secrets.token_urlsafe(32)
-        server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(self.files, self.token,
-                                                  lambda: server.server_address[1], notes_path, open_in_editor, file_in_use, file_saved, calendar_path))
+        server = ThreadingHTTPServer((lan_host or "127.0.0.1", port), make_handler(self.files, self.token,
+                                                  lambda: server.server_address[1], notes_path, open_in_editor, file_in_use, file_saved, calendar_path,
+                                                  lan_host=lan_host, password_auth=password_auth))
+        if tls is not None:
+            try:
+                server.socket = tls.wrap_socket(server.socket, server_side=True)
+            except BaseException:
+                server.server_close()
+                raise
         server.daemon_threads = True
         self.server = server
         self.thread = None
 
     @property
     def url(self) -> str:
+        if self.lan_host is not None:
+            return f"https://{self.lan_host}:{self.server.server_address[1]}/"
         return f"http://127.0.0.1:{self.server.server_address[1]}/"
 
     def start(self):
